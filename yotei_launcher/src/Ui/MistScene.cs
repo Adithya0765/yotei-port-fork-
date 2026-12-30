@@ -112,7 +112,7 @@ public class MistScene : Control
                     Point Mid(double t) { var d = from + (to - from) * t; var p = On(side, d); return new(p.X + h * 0.012 * Rough(d * 8 + wave, 41), p.Y); }
                     var steps = Enumerable.Range(0, 9).Select(i => i / 8.0).ToArray();
                     double Thick(double t) => half * Math.Pow(Math.Sin(Math.PI * Math.Pow(t, 0.7)), 0.8) + 0.15;
-                    Outline(g, steps.Select(t => Mid(t) + new Point(-Thick(t), 0)).Concat(steps.Reverse().Select(t => Mid(t) + new Point(Thick(t) * 0.8, 0))));
+                    Outline(g, steps.Select(t => Mid(t) + new Point(-Thick(t), 0)).Concat(Enumerable.Reverse(steps).Select(t => Mid(t) + new Point(Thick(t) * 0.8, 0))));
                 }
             }));
 

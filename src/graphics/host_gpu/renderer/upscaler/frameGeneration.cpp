@@ -7,7 +7,9 @@
 
 #include <SDL3/SDL_filesystem.h>
 #include <SDL3/SDL_loadso.h>
+#include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <limits>
 #include <string_view>
@@ -113,6 +115,27 @@ void Load() {
 void Init(vk::PhysicalDevice physical_device, vk::Device device,
           PFN_vkGetDeviceProcAddr get_device_proc_addr) {
 	if (g_module == nullptr) {
+		return;
+	}
+	// Generated frames cost video memory and a second pass at output size. On a 4 GB class card
+	// that is the last memory a game needs for its own targets and streaming textures, so leave
+	// it off even if an older config still asks for it.
+	const auto properties = physical_device.getMemoryProperties();
+	uint64_t   local      = 0;
+	for (uint32_t heap = 0; heap < properties.memoryHeapCount; heap++) {
+		if (static_cast<bool>(properties.memoryHeaps[heap].flags &
+		                      vk::MemoryHeapFlagBits::eDeviceLocal)) {
+			local = std::max<uint64_t>(local, properties.memoryHeaps[heap].size);
+		}
+	}
+	const char* force     = std::getenv("KYTY_FRAME_GENERATION");
+	const bool  forced_on = force != nullptr && force[0] == '1';
+	if (!forced_on && local > 0 && local <= 5ull * 1024 * 1024 * 1024) {
+		Log::WriteToConsoleAndLog(fmt::format(
+		    "Frame generation: off, the card holds {} MB of video memory (set "
+		    "KYTY_FRAME_GENERATION=1 to turn it on)\n",
+		    local >> 20u));
+		Shutdown();
 		return;
 	}
 	g_backend = {{FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK, nullptr},

@@ -594,13 +594,15 @@ bool GraphicContext::CreateBufferInBlock(const vk::BufferCreateInfo& info, VkBuf
 
 void GraphicContext::TrimBlocks() {
 	// One at a time: many of those made ahead can be empty when the card gets full, and it stands still while
-	// Windows takes them back.
-	constexpr auto Pause = std::chrono::milliseconds(250);
-	const auto     now   = std::chrono::steady_clock::now();
-	if (now - m_last_trim < Pause) {
+	// Windows takes them back. A card over its budget paces them by Windows' own 16 ms step instead of
+	// 250 ms, as every empty block it keeps is memory the next frame cannot get.
+	constexpr auto Pause     = std::chrono::milliseconds(250);
+	constexpr auto FullPause = std::chrono::milliseconds(16);
+	const bool     full      = IsCardFull();
+	const auto     now       = std::chrono::steady_clock::now();
+	if (now - m_last_trim < (full ? FullPause : Pause)) {
 		return;
 	}
-	const bool   full      = IsCardFull();
 	const size_t max_empty = full ? 1 : 3;
 	size_t       empty     = 0;
 	VmaPool      unused    = nullptr;
@@ -1067,8 +1069,10 @@ void GraphicContext::ReserveBlocks(LastBlocks last) {
 	}
 	last = CapBlocks(last, room, host);
 	if (m_small_vram) {
-		// A .levels file from a fuller configuration would pin older, larger blocks as the minimum.
-		last.textures = std::min<uint32_t>(last.textures, 4);
+		// A .levels file from a fuller configuration would pin older, larger blocks as the minimum. On a
+		// 4 GB card keep only two texture blocks and four other blocks ahead; the rest are made as needed.
+		last.textures = std::min<uint32_t>(last.textures, 2);
+		last.others   = std::min<uint32_t>(last.others, 4);
 	}
 	VmaPoolCreateInfo info {};
 	info.blockSize = MemoryBlockSize;
@@ -1426,15 +1430,15 @@ void GraphicContext::FreeThread(const std::stop_token& stop) {
 			}
 		}
 		lock.lock();
-		if (m_to_free.size() == 1) {
-			lock.unlock();
-			TrimBlocks();
-			lock.lock();
-		}
 		m_to_free.pop();
 		m_freeing_bytes -= freed.size;
 		m_freeing_device_bytes -= freed.device;
 		m_free_done.notify_all();
+		// One call per freed piece, so that blocks left empty by a scene change go back while the
+		// queue is still busy. TrimBlocks itself keeps the 250 ms pace while the card has room.
+		lock.unlock();
+		TrimBlocks();
+		lock.lock();
 		// The driver holds a lock while it frees memory, and this thread would take it again before one that
 		// sleeps on it wakes up: the GPU thread waited for several frees in a row, 10 ms and more each.
 		if (!m_to_free.empty() && std::chrono::steady_clock::now() - start > std::chrono::milliseconds(1)) {

@@ -157,8 +157,12 @@ shaders'. In order:
 - `graphics.asyncCompute` is on in the 4 GB suggestion, so cloth runs on the card's separate compute
   queue beside the picture.
 - On a 4 GB card the emulator also keeps only a sixth of the card as prepared blocks and caps the
-  texture pool's pinned blocks, so a `.levels` file from a fuller configuration cannot reserve
-  1.5 GB before the game draws.
+  texture pool's pinned blocks to two blocks, so a `.levels` file from a fuller configuration cannot
+  reserve 1.5 GB before the game draws. Empty blocks go back at once while the card is over its
+  budget, and old buffers leave the cache after a fixed number of seconds instead of frames, so a
+  slow scene change no longer keeps the previous area in video memory.
+- Frame generation is turned off on cards with 5 GB of video memory or less even if an older
+  `config.json` still enables it (`KYTY_FRAME_GENERATION=1` forces it on).
 - The launcher's "Suggest for this PC" does all of it: with an emulator that reads `config.json` it
   writes these settings there, and starts an older emulator with the matching environment variables
   and options.

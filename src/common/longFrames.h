@@ -119,7 +119,7 @@ public:
 	// Whether the frame gets a line of its own.
 	bool                      Add(const Frame& frame);
 	// Every frame, for the share of those with video memory allocated or freed.
-	void                      Count(bool is_long, bool memory);
+	void                      Count(bool is_long, bool memory, double ms = 0.0);
 	[[nodiscard]] std::string Text() const;
 
 private:
@@ -135,6 +135,10 @@ private:
 	std::array<std::array<Sum, PartCount>, WhoCount> m_causes {};
 	std::array<Longest, 10>                          m_longest {};
 	Sum                                              m_all;
+	double                                           m_total_ms = 0;
+	uint64_t                                         m_total_frames = 0;
+	uint64_t                                         m_frames_30 = 0; // At 30 FPS or more (at most 33.4 ms).
+	uint64_t                                         m_frames_20 = 0; // At 20 FPS or more (at most 50 ms).
 	struct Share {
 		uint64_t frames = 0;
 		uint64_t memory = 0;

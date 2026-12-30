@@ -2944,9 +2944,16 @@ void BufferCache::RunGarbageCollector() {
 		return;
 	}
 
-	const bool     aggressive = m_total_used_memory >= m_critical_gc_memory;
-	const uint64_t age        = std::min<uint64_t>(aggressive ? 80 : 160, tick);
-	const size_t   limit      = aggressive ? 64 : 32;
+	const bool aggressive = m_total_used_memory >= m_critical_gc_memory;
+	if (const auto now = std::chrono::steady_clock::now(); now - m_3s_start >= std::chrono::seconds(3)) {
+		m_frames_of_3s = std::clamp<uint64_t>(tick - m_3s_tick, 12, 80);
+		m_3s_tick      = tick;
+		m_3s_start     = now;
+	}
+	// 80 and 160 frames are 3 and 6 seconds at about 27 FPS. The same time at a lower frame rate
+	// evicts old buffers before they pile up on a small card.
+	const uint64_t age   = std::min<uint64_t>(aggressive ? m_frames_of_3s : m_frames_of_3s * 2u, tick);
+	const size_t   limit = aggressive ? 64 : 32;
 
 	std::vector<BufferId> dirty_buffers;
 	size_t                retire_count = 0;

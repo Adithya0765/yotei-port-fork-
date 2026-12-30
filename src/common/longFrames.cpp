@@ -363,19 +363,33 @@ bool Summary::Add(const Frame& frame) {
 	return m_all.frames <= MaxLines;
 }
 
-void Summary::Count(bool is_long, bool memory) {
+void Summary::Count(bool is_long, bool memory, double ms) {
 	auto& share = m_shares[is_long ? 1 : 0];
 	share.frames++;
 	share.memory += memory ? 1 : 0;
+	m_total_frames++;
+	m_total_ms += ms;
+	m_frames_30 += ms <= 1000.0 / 30.0 ? 1 : 0;
+	m_frames_20 += ms <= 50.0 ? 1 : 0;
 }
 
 std::string Summary::Text() const {
-	if (m_all.frames == 0) {
+	if (m_total_frames == 0) {
 		return "Long frames: none\n";
 	}
-	std::string text = fmt::format("Long frames: {}, {:.1f} s together{}\n", m_all.frames, m_all.ms / 1000.0,
-	                               m_all.frames > MaxLines ? fmt::format(", the first {} have a line", MaxLines)
-	                                                       : std::string {});
+	const auto share_of = [this](uint64_t count) {
+		return m_total_frames != 0
+		           ? 100.0 * static_cast<double>(count) / static_cast<double>(m_total_frames)
+		           : 0.0;
+	};
+	std::string text = fmt::format(
+	    "Frames: {} in {:.1f} s, {:.1f} a second; {:.1f} % at 30 FPS or more, {:.1f} % at 20 FPS or more\n",
+	    m_total_frames, m_total_ms / 1000.0, m_total_frames * 1000.0 / std::max(m_total_ms, 1.0),
+	    share_of(m_frames_30), share_of(m_frames_20));
+	fmt::format_to(std::back_inserter(text), "Long frames: {}, {:.1f} s together{}\n", m_all.frames,
+	               m_all.ms / 1000.0,
+	               m_all.frames > MaxLines ? fmt::format(", the first {} have a line", MaxLines)
+	                                       : std::string {});
 	std::vector<std::pair<Sum, Cause>> causes;
 	for (size_t who = 0; who < WhoCount; ++who) {
 		for (size_t part = 0; part < PartCount; ++part) {
@@ -417,7 +431,7 @@ void OnFlip() {
 		const bool is_long = IsLong(ms, average_ms);
 		{
 			std::scoped_lock lock(g_summary_mutex);
-			g_summary.Count(is_long, now.allocated != last.allocated || now.freed != last.freed);
+			g_summary.Count(is_long, now.allocated != last.allocated || now.freed != last.freed, ms);
 		}
 		if (is_long) [[unlikely]] {
 			Note(Compare(last, now));

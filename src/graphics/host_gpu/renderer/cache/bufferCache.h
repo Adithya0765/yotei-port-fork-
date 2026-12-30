@@ -19,6 +19,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <map>
 #include <memory>
@@ -573,6 +574,11 @@ private:
 	uint64_t m_critical_gc_memory = 2ull * 1024 * 1024 * 1024;
 	uint64_t m_max_address_read_bytes = 256ull * 1024 * 1024;
 	uint64_t m_gc_tick            = 0;
+	// Frames in about 3 s, from 12 to 80, counted anew every 3 s. At a low frame rate the
+	// collector otherwise keeps old buffers of a past scene for many seconds.
+	uint64_t                              m_frames_of_3s = 80;
+	uint64_t                              m_3s_tick      = 0;
+	std::chrono::steady_clock::time_point m_3s_start     = std::chrono::steady_clock::now();
 	std::vector<GuestTransfer*> m_polled_readbacks; // Of PollReadback, not yet finished.
 	struct ParticleCount {
 		ParticleCounts::Slot*    slot = nullptr;

@@ -388,6 +388,22 @@ void TextureCache::PrintCreatedTextures() {
 	    ms(m_created_whole.longest), mb(used), mb(blocks), mb(other_used), mb(other_blocks),
 	    m_graphics.measured_kinds.load(), m_graphics.measured_ns.load() / 1e6,
 	    m_graphics.memories_made.load()));
+	std::array<GraphicContext::HeapUsage, VK_MAX_MEMORY_HEAPS> heaps {};
+	const auto heap_count = m_graphics.GetHeapUsage(heaps);
+	const auto hidden     = m_graphics.GetHiddenHostBlocks();
+	const auto heap0_blocks = heap_count > 0 ? std::min<uint64_t>(heaps[0].usage, heaps[0].blocks) : 0;
+	const auto heap0_host   = heap_count > 0 ? std::min<uint64_t>(heaps[0].usage - heap0_blocks, hidden) : 0;
+	const auto heap0_driver = heap_count > 0 ? heaps[0].usage - heap0_blocks - heap0_host : 0;
+	Log::WriteToConsoleAndLog(fmt::format(
+	    "Video memory at the end: {:.1f} MB of the {:.1f} MB card budget, {} MB from host-placed images, "
+	    "{} MB of driver and swapchain, host heap {:.1f} of {:.1f} MB, {} pieces made\n",
+	    static_cast<double>(heap_count > 0 ? heaps[0].usage : uint64_t {0}) / (1024.0 * 1024.0),
+	    static_cast<double>(heap_count > 0 ? heaps[0].budget : uint64_t {0}) / (1024.0 * 1024.0),
+	    static_cast<double>(hidden) / (1024.0 * 1024.0),
+	    static_cast<double>(heap0_driver) / (1024.0 * 1024.0),
+	    static_cast<double>(heap_count > 1 ? heaps[1].usage : 0) / (1024.0 * 1024.0),
+	    static_cast<double>(heap_count > 1 ? heaps[1].budget : 0) / (1024.0 * 1024.0),
+	    static_cast<unsigned long long>(m_graphics.memories_made.load())));
 	m_graphics.SaveTextures(); // Here, as the lock keeps the GPU thread from creating more.
 }
 

@@ -100,11 +100,11 @@ public sealed class Settings : INotifyPropertyChanged
     public int PauseCooldownMs { get => pauseCooldownMs; set => Set(ref pauseCooldownMs, value); }
     /// The window the pause budget is spent in. 0 turns the budget off.
     public int PauseWindowMs { get => pauseWindowMs; set => Set(ref pauseWindowMs, value); }
-    /// A texture must be at least this wide or tall for its finest level to be left out. 0 is the emulator's 2048; lower values (512 to 2048) save memory on more textures and cost more of them their sharpness.
+    /// A texture must be at least this wide or tall for its finest level to be left out. 0 is the emulator's 2048; lower values (512 to 2048) save memory on more textures and cost more of them their sharpness. 512 keeps 256 px base levels for 1024 and 2048 textures, 1024 keeps 512 px.
     public int TextureFloor { get => textureFloor; set => Set(ref textureFloor, value); }
     /// How much of the card block-compressed textures may take before they go to system memory. 0 is automatic.
     public int TextureVramMb { get => textureVramMb; set => Set(ref textureVramMb, value); }
-    /// Idle textures that stay prepared for reuse, in MB. 0 frees them by age alone.
+    /// Idle textures that stay prepared for reuse, in MB. 0 frees them by age alone. 128 on a suggested 4 GB setup.
     public int KeepTexturesMb { get => keepTexturesMb; set => Set(ref keepTexturesMb, value); }
     /// Threads that fill the shader cache before the game starts. 0 uses all of the processor.
     public int WarmUpThreads { get => warmUpThreads; set => Set(ref warmUpThreads, value); }

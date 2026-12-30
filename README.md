@@ -118,9 +118,9 @@ Most speed-ups are on by default. The launcher has the most useful switches unde
 | `KYTY_PAUSE_BUDGET_MS`, `KYTY_PAUSE_WINDOW_MS` | 4000 of 10000 | The most that may be spent holding within a window. A new area can take a minute of compiles; without a budget the picture stands still for all of it. `0` is no limit. |
 | `KYTY_PAUSE_COOLDOWN_MS` | 1000 | How long the game runs at least between two holds that were cut short. |
 | `KYTY_WARMUP_THREADS` | all | Threads that fill the shader cache before the game starts. `KYTY_SHADER_THREADS` is there to leave cores to the game while you play; it does not hold the cache back any more. |
-| `KYTY_LARGE_TEXTURE_SIZE` | 2048 | A texture must be at least this wide or tall for `--skip-texture-levels` to leave its finest level out. `512` to `8192`; anything else or unset is `2048`. `1024` finds memory on a 4 GB card that the levels alone never reach, at the price of soft textures in more places. |
+| `KYTY_LARGE_TEXTURE_SIZE` | 2048 | A texture must be at least this wide or tall for `--skip-texture-levels` to leave its finest level out. `512` to `8192`; anything else or unset is `2048`. `512` lets a 1024 or 2048 texture keep only its 256 px level, which saves the most memory on a 4 GB card at the price of soft textures. |
 | `KYTY_TEXTURE_VRAM_MB` | auto | How much of the graphics card block-compressed textures may take before new ones go to system memory. `0` or unset is automatic: on NVIDIA cards of 8 GB or less the driver keeps host-placed textures on the card while there is room; other vendors keep two thirds of the card for textures; above 8 GB textures may take all but 7.5 GB. |
-| `KYTY_KEEP_TEXTURES_MB` | 512 | Idle textures that stay prepared for reuse, in MB. `0` frees them by age alone. Lower it if the card is always full. |
+| `KYTY_KEEP_TEXTURES_MB` | 512 | Idle textures that stay prepared for reuse, in MB. `0` frees them by age alone. Lower it if the card is always full; the 4 GB suggestion uses 128. |
 | `KYTY_PERF_LOG=0` | on | Turns off the statistics that are written to stderr every two seconds |
 | `KYTY_MEMORY_MAP=60` | off | Every so many seconds, writes to stderr what the game's 12.4 GB of memory are used for: how much is in RAM, unused, in textures or buffers, or still as it was read from a file. Values that need 30 s without a change are 0 at first. |
 | `KYTY_TRIM_TEXTURES=0` | on | Keeps textures in RAM that the graphics card has too. Without it, they make room while less than 8 GB are available. |
@@ -139,16 +139,26 @@ shaders'. In order:
 
 - No ray tracing and no frame generation. Both are memory first, frames second.
 - A small render size. What the screen shows is `--screen-width`; what the card draws is set by the
-  launcher under Picture, or by a file of `game_patches` such as `res1080-render-only.json`. The
-  performance scale draws at 1024x576 and upscales to 1080p, which is where a 4 GB card has room to
-  breathe.
-- `--skip-texture-levels 3` and `KYTY_LARGE_TEXTURE_SIZE=1024` (or `512` for more room), which also
-  leaves the finest levels out of the 1024-wide and 512-wide textures, not only the 2048-wide ones.
-  The world looks a little soft up close; the frames do not stop.
+  launcher under Picture, or by a file of `game_patches` such as `res1080-render-only.json`. The fast
+  scale draws at 768x432 and upscales to 1080p (the performance scale draws at 1024x576), which is
+  where a 4 GB card has room to breathe.
+- `--skip-texture-levels 3` and `KYTY_LARGE_TEXTURE_SIZE=512`, which lets 1024- and 2048-wide
+  compressed textures go down to their 256 px level (4096-wide ones keep 512 px, and 512-wide ones
+  drop to 256 px). This takes the texture working set from about 900 MB to about 300 MB, which is
+  what keeps the card from taking memory back every frame. The world looks soft up close; if that is
+  too much, set `graphics.largeTextureSize` back to `1024` or choose a larger render size.
+- World detail "Minimal" in the launcher: LOD scale 0.1, one sun shadow view instead of two, small
+  objects cast no shadow above 0.15, and one lamp shadow instead of two. This cuts the number of
+  draws per frame, which is the other half of the work on a 4-core-class laptop processor.
 - `KYTY_PAUSE_MAX_MS=2000 KYTY_PAUSE_BUDGET_MS=3000`, so that a burst of compiles holds the game for
   two seconds at a time instead of twenty, with at least a second of play between holds.
-- `graphics.keepTexturesMb` 256 instead of the default 512 leaves less memory sitting in idle
+- `graphics.keepTexturesMb` 128 instead of the default 512 leaves less memory sitting in idle
   textures; `graphics.textureVramMb` stays at 0 for the automatic texture placement described above.
+- `graphics.asyncCompute` is on in the 4 GB suggestion, so cloth runs on the card's separate compute
+  queue beside the picture.
+- On a 4 GB card the emulator also keeps only a sixth of the card as prepared blocks and caps the
+  texture pool's pinned blocks, so a `.levels` file from a fuller configuration cannot reserve
+  1.5 GB before the game draws.
 - The launcher's "Suggest for this PC" does all of it: with an emulator that reads `config.json` it
   writes these settings there, and starts an older emulator with the matching environment variables
   and options.

@@ -137,6 +137,8 @@ bool GraphicContext::CreateAllocator() {
 		// rest to render targets and buffers.
 		constexpr uint64_t MiB    = 1024ull * 1024;
 		constexpr uint64_t others = 7680ull * MiB;
+		// A 4 GB card cannot spare the two thirds of its budget that an 8 GB card can: the rest has to
+		// cover large images, buffers and the driver as well. The cap in CapBlocks uses the same rule.
 		uint64_t           local  = 0;
 		for (uint32_t heap = 0; heap < physical_device_memory_properties.memoryHeapCount; heap++) {
 			const auto& properties = physical_device_memory_properties.memoryHeaps[heap];
@@ -144,6 +146,7 @@ bool GraphicContext::CreateAllocator() {
 				local = std::max<uint64_t>(local, properties.size);
 			}
 		}
+		m_small_vram = local > 0 && local <= 5ull * 1024 * MiB;
 		if (local > 8ull * 1024 * MiB) {
 			m_texture_device_limit = local - others;
 		} else {
@@ -517,8 +520,9 @@ VmaPool GraphicContext::GetTexturePool(uint32_t type) {
 		info.memoryTypeIndex = type;
 		info.blockSize       = MemoryBlockSize;
 		// In the first run of a game nothing is made ahead, and VMA gives back every second block that gets
-		// empty beyond these. Later runs begin with those of the last one.
-		info.minBlockCount = !m_levels_path.empty() && MakesBlocksAhead() ? 4 : 0;
+		// empty beyond these. Later runs begin with those of the last one. On a 4 GB card two blocks are
+		// enough ahead; blocks beyond are made as textures need them and are given back when empty.
+		info.minBlockCount = !m_levels_path.empty() && MakesBlocksAhead() ? (m_small_vram ? 2u : 4u) : 0u;
 		VmaPool created    = nullptr;
 		VmaPool other      = nullptr;
 		auto    result     = vmaCreatePool(allocator, &info, &created);
@@ -1016,8 +1020,9 @@ void GraphicContext::PrepareTextures(const std::filesystem::path& path, std::spa
 }
 
 // Of the free bytes of the card, a third is for other programs, the driver, and what needs memory of its own.
+// A 4 GB card keeps only a sixth for blocks ahead, as its images, buffers and targets need the rest.
 constexpr GraphicContext::LastBlocks GraphicContext::CapBlocks(LastBlocks last, uint64_t card, uint64_t host) {
-	const uint64_t most = card / 3 * 2 / MemoryBlockSize;
+	const uint64_t most = card < (5ull << 30u) ? card / 3 / MemoryBlockSize : card / 3 * 2 / MemoryBlockSize;
 	const uint64_t all  = uint64_t {last.textures} + last.others;
 	if (all > most) {
 		last.textures = static_cast<uint32_t>(last.textures * most / all);
@@ -1029,11 +1034,13 @@ constexpr GraphicContext::LastBlocks GraphicContext::CapBlocks(LastBlocks last, 
 static_assert(GraphicContext::CapBlocks({0, 33, 1, 45}, 12ull << 30u, UINT64_MAX) ==
               GraphicContext::LastBlocks {0, 33, 1, 45});
 static_assert(GraphicContext::CapBlocks({0, 33, 1, 45}, 3840ull << 20u, UINT64_MAX) ==
-              GraphicContext::LastBlocks {0, 16, 1, 23});
+              GraphicContext::LastBlocks {0, 8, 1, 11});
 static_assert(GraphicContext::CapBlocks({0, 33, 1, 45}, 12ull << 30u, 1ull << 30u) ==
               GraphicContext::LastBlocks {0, 16, 1, 45});
 static_assert(GraphicContext::CapBlocks({0, UINT32_MAX, 1, UINT32_MAX}, 192ull << 20u, 0) ==
-              GraphicContext::LastBlocks {0, 0, 1, 1});
+              GraphicContext::LastBlocks {0, 0, 1, 0});
+static_assert(GraphicContext::CapBlocks({0, 16, 1, 20}, 3ull << 30u, UINT64_MAX) ==
+              GraphicContext::LastBlocks {0, 7, 1, 8});
 static_assert(GraphicContext::CapBlocks({}, 0, 0) == GraphicContext::LastBlocks {});
 
 void GraphicContext::ReserveBlocks(LastBlocks last) {
@@ -1059,6 +1066,10 @@ void GraphicContext::ReserveBlocks(LastBlocks last) {
 		                          Common::FreeMemoryBytes() / 4);
 	}
 	last = CapBlocks(last, room, host);
+	if (m_small_vram) {
+		// A .levels file from a fuller configuration would pin older, larger blocks as the minimum.
+		last.textures = std::min<uint32_t>(last.textures, 4);
+	}
 	VmaPoolCreateInfo info {};
 	info.blockSize = MemoryBlockSize;
 	if (last.textures != 0 && m_texture_pools[last.texture_type] == nullptr) {

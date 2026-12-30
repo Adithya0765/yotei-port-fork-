@@ -313,6 +313,7 @@ private:
 	void FreeThread(const std::stop_token& stop);
 
 	uint64_t              m_texture_device_limit = UINT64_MAX;
+	bool                  m_small_vram           = false; // 4 GB-class card: keep few blocks pinned ahead.
 	std::atomic<uint64_t> m_texture_device_bytes {0};
 	std::atomic<uint64_t> m_hidden_host_blocks {0};
 	std::atomic<uint32_t> m_device_memories {0}; // Live VkDeviceMemory objects.

@@ -260,14 +260,16 @@ static class LogicTests
         Yes(Best("AMD Radeon RX 6800 XT", 16, 3840, 2160).RayTracing, "RX 6800");
         Yes(Best("AMD Radeon RX 580 Series", 8, 1366, 768) is { Output: "1280x720", RayTracing: false }, "RX 580");
         var tiny = Best("NVIDIA GeForce GTX 1650", 4, 1920, 1080);
-        Yes(!tiny.RayTracing && !tiny.FrameGen && tiny.Detail == "low" && tiny.TextureSkip == 3 &&
-            tiny.TextureFloor == 1024 && tiny.KeepTexturesMb == 256 && tiny.PauseMaxMs == 2000 && tiny.PauseBudgetMs == 3000 &&
-            tiny.Scale == "performance" && tiny.Output == "1920x1080", "4 GB card");
+        Yes(!tiny.RayTracing && !tiny.FrameGen && tiny.Detail == "minimal" && tiny.TextureSkip == 3 &&
+            tiny.TextureFloor == 512 && tiny.KeepTexturesMb == 128 && tiny.AsyncCompute && tiny.PauseMaxMs == 2000 && tiny.PauseBudgetMs == 3000 &&
+            tiny.Scale == "fast" && tiny.Output == "1920x1080", "4 GB card");
+        Same(Logic.RenderSize(tiny), new Pixels(768, 432), "4 GB render size");
         var env = Logic.BuildLaunch(tiny, facts).Env;
         Yes(env["KYTY_PAUSE_MAX_MS"] == "2000" && env["KYTY_PAUSE_COOLDOWN_MS"] == "1000" &&
             env["KYTY_PAUSE_BUDGET_MS"] == "3000" && env["KYTY_PAUSE_WINDOW_MS"] == "10000" &&
-            env["KYTY_LARGE_TEXTURE_SIZE"] == "1024" && env["KYTY_KEEP_TEXTURES_MB"] == "256" &&
-            env["KYTY_TEXTURE_VRAM_MB"] == "0" && env["KYTY_WARMUP_THREADS"] == "0", "4 GB environment");
+            env["KYTY_LARGE_TEXTURE_SIZE"] == "512" && env["KYTY_KEEP_TEXTURES_MB"] == "128" &&
+            env["KYTY_TEXTURE_VRAM_MB"] == "0" && env["KYTY_WARMUP_THREADS"] == "0" &&
+            env["KYTY_ASYNC_COMPUTE"] == "1", "4 GB environment");
         Yes(!Logic.BuildLaunch(Best("NVIDIA GeForce RTX 3070 Ti", 8, 2560, 1440), facts).Env.ContainsKey("KYTY_LARGE_TEXTURE_SIZE"), "no floor for 8 GB");
 
         // Every preset key is unique and allowed.

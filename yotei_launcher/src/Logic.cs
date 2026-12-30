@@ -7,7 +7,7 @@ namespace Yotei;
 
 public sealed record Output(string Id, int W, int H, string Name);
 public sealed record Scale(string Id, string Name, double Ratio);
-public sealed record Detail(string Id, string Name, float Lod = 0, int Sun = 0, bool Small = false);
+public sealed record Detail(string Id, string Name, float Lod = 0, int Sun = 0, bool Small = false, float Cull = 0.05f, int Lamps = 2);
 /// One control of the game's controller: id for the emulator, button name, what it does in the default layout, and its key in each preset. Pad null: cannot be moved to another button.
 public sealed record GameControl(string Id, string Button, string Action, string Mouse, string Kyty, string? Pad);
 public readonly record struct Pixels(int W, int H)
@@ -42,8 +42,8 @@ public static class Logic
     public static bool Knows(string version) => Known.ContainsKey(version);
 
     public static readonly Output[] Outputs = [new("1280x720", 1280, 720, "720p"), new("1920x1080", 1920, 1080, "1080p"), new("2560x1440", 2560, 1440, "1440p"), new("3840x2160", 3840, 2160, "4K")];
-    public static readonly Scale[] Scales = [new("native", "Native", 1), new("quality", "Quality", 0.7), new("balanced", "Balanced", 0.6), new("performance", "Performance", 0.5)];
-    public static readonly Detail[] Details = [new("full", "Full"), new("reduced", "Reduced", 0.7f, 3), new("low", "Low", 0.2f, 2, true)];
+    public static readonly Scale[] Scales = [new("native", "Native", 1), new("quality", "Quality", 0.7), new("balanced", "Balanced", 0.6), new("performance", "Performance", 0.5), new("fast", "Fast", 0.4)];
+    public static readonly Detail[] Details = [new("full", "Full"), new("reduced", "Reduced", 0.7f, 3), new("low", "Low", 0.2f, 2, true), new("minimal", "Minimal", 0.1f, 1, true, 0.15f, 1)];
     // Played for hours by the owner; every other pair is offered as untested.
     static readonly string[] Tested = ["2560x1440/quality", "2560x1440/native"];
 
@@ -111,13 +111,16 @@ public static class Logic
         var tight = vram is > 0 and <= 4;
         var fits = Outputs.Where(o => o.W <= info.Screen.W && o.H <= info.Screen.H && (o.W <= 1920 || strong) && (o.W <= 2560 || vram >= 16));
         s.Output = (fits.LastOrDefault() ?? Outputs[0]).Id;
-        s.Scale = strong ? "quality" : vram >= 6 ? "balanced" : "performance";
+        s.Scale = strong ? "quality" : vram >= 6 ? "balanced" : tight ? "fast" : "performance";
         s.Upscaler = rtx ? "dlss" : "game";
         s.RayTracing = !tight && (rtx || Regex.IsMatch(gpu, @"RX\s?(6[4-9]|7[4-9]|9[0-9])\d\d", RegexOptions.IgnoreCase) || Regex.IsMatch(gpu, @"\bArc\b", RegexOptions.IgnoreCase));
-        s.Detail = strong ? "full" : tight ? "low" : "reduced";
+        s.Detail = strong ? "full" : tight ? "minimal" : "reduced";
         s.TextureSkip = vram >= 12 ? 0 : strong ? 1 : tight ? 3 : 2;
-        s.TextureFloor = tight ? 1024 : 0;
-        s.KeepTexturesMb = tight ? 256 : 512;
+        // A 4 GB card is at its limit in every frame: a smaller base level saves about 500 MB of textures,
+        // and the fast render size cuts both the pixels and the memory of the targets.
+        s.TextureFloor = tight ? 512 : 0;
+        s.KeepTexturesMb = tight ? 128 : 512;
+        s.AsyncCompute = tight;
         s.PauseMaxMs = tight ? 2000 : 4000;
         s.PauseBudgetMs = tight ? 3000 : 4000;
         s.FrameGen = !tight && info.FsrDir != "";
@@ -168,7 +171,11 @@ public static class Logic
         if (detail.Lod != 0)
         {
             var memory = new List<JsonNode?> { Write(at.Detail + 4, F32(1), F32(detail.Lod)), Write(at.Detail + 8, U32(0), U32(detail.Sun - 4)) };
-            if (detail.Small) memory.AddRange([Write(at.Detail + 12, U32(0), F32(0.05f)), Write(at.Lamps, "41BF0800000083F808", "41BF0200000083F802")]);
+            if (detail.Small)
+            {
+                var lamps = detail.Lamps.ToString("X2");
+                memory.AddRange([Write(at.Detail + 12, U32(0), F32(detail.Cull)), Write(at.Lamps, "41BF0800000083F808", $"41BF{lamps}00000083F8{lamps}")]);
+            }
             Mod($"World detail: {detail.Name}", memory.ToArray());
         }
         return new JsonObject
@@ -243,7 +250,7 @@ public static class Logic
         args.AddRange(SplitArgs(s.Extra));
         var env = new Dictionary<string, string>
         {
-            ["KYTY_PERF_LOG"] = s.Logs ? "1" : "0", ["KYTY_ASYNC_COMPUTE"] = "0", ["KYTY_GPU_PROFILE"] = "0", ["KYTY_READ_AHEAD"] = "1", ["KYTY_SHADER_THREADS"] = Num(s.ShaderThreads),
+            ["KYTY_PERF_LOG"] = s.Logs ? "1" : "0", ["KYTY_ASYNC_COMPUTE"] = s.AsyncCompute ? "1" : "0", ["KYTY_GPU_PROFILE"] = "0", ["KYTY_READ_AHEAD"] = "1", ["KYTY_SHADER_THREADS"] = Num(s.ShaderThreads),
             ["KYTY_AUTO_PAUSE_WAIT_WORDS"] = Num(s.WaitWords), ["KYTY_AUTO_PAUSE_DRAW_WORDS"] = Num(s.DrawWords), ["KYTY_AUTO_PAUSE_SUM_WORDS"] = Num(s.SumWords),
             ["KYTY_PAUSE_MAX_MS"] = Num(s.PauseMaxMs), ["KYTY_PAUSE_COOLDOWN_MS"] = Num(s.PauseCooldownMs),
             ["KYTY_PAUSE_BUDGET_MS"] = Num(s.PauseBudgetMs), ["KYTY_PAUSE_WINDOW_MS"] = Num(s.PauseWindowMs),

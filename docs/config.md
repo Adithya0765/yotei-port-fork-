@@ -71,10 +71,10 @@ These are the launcher's settings, not the built-in defaults.
 | `upscaling.dlss.folder` | Folder with `nvngx_dlss.dll`. Not set: `dlss`, then the folder of `config.json`, then `dlss` next to the program. |
 | `upscaling.fsr.folder` | Folder with `amd_fidelityfx_loader_vk.dll`. Not set: `fsr`, then the folder of `config.json`, then `fsr` next to the program. |
 | `graphics.lastParticleCount` | Only Ghost of Yotei 1.512. The game reads how many particles are alive in each effect and waits for the graphics card to know. `true` gives it the last finished count plus what was added since, so it does not wait; some effects still make it wait. Particles then stop or start again a few frames late. Off by default; also `KYTY_LAST_PARTICLE_COUNT=1`, and `2` waits as usual and compares the counts in the performance log. |
-| `graphics.asyncCompute` | Runs the cloth work of Ghost of Yotei on a separate queue of the card, beside the picture. Off by default; also `KYTY_ASYNC_COMPUTE=1`. |
-| `graphics.largeTextureSize` | A texture must be at least this wide or tall for `skipTextureLevels` to leave its finest level out. `0` or unset: 2048. Other values: 512 to 8192; anything else falls back to 2048. A 4 GB card has room for fewer textures than the game wants, and most of what it lacks are 1024 and 2048-class ones, so `1024` there finds memory that `skipTextureLevels` alone never reaches. The price is that more of them look soft up close. `KYTY_LARGE_TEXTURE_SIZE`. |
+| `graphics.asyncCompute` | Runs the cloth work of Ghost of Yotei on a separate queue of the card, beside the picture. Off by default, on in the suggested 4 GB setup; also `KYTY_ASYNC_COMPUTE=1`. |
+| `graphics.largeTextureSize` | A texture must be at least this wide or tall for `skipTextureLevels` to leave its finest level out. `0` or unset: 2048. Other values: 512 to 8192; anything else falls back to 2048. A 4 GB card has room for fewer textures than the game wants, and most of what it lacks are 1024 and 2048-class ones, so `1024` finds memory that `skipTextureLevels` alone never reaches (`512` keeps 256 px levels for those sizes, and 512-wide textures drop to 256, saving about 500 MB more on the 4 GB suggestion). The price is that more of them look soft up close. `KYTY_LARGE_TEXTURE_SIZE`. |
 | `graphics.textureVramMb` | How much of the card block-compressed textures may take before new ones go to system memory. `0` or unset: automatic. On a card above 8 GB, textures may take all but 7.5 GB; on an NVIDIA card of 8 GB or less they are placed host-preferred and the driver keeps them on the card while there is room; on other vendors' cards of 8 GB or less they may take two thirds of the card, leaving the rest for render targets and buffers. `KYTY_TEXTURE_VRAM_MB`. |
-| `graphics.keepTexturesMb` | Textures that the game still has in memory stay made for this many MB, so that a scene change does not build them again. 512 by default (256 on a suggested 4 GB setup). `0`: idle textures leave by their age alone, as before. Lower it if the card is always full. `KYTY_KEEP_TEXTURES_MB`. |
+| `graphics.keepTexturesMb` | Textures that the game still has in memory stay made for this many MB, so that a scene change does not build them again. 512 by default (128 on a suggested 4 GB setup). `0`: idle textures leave by their age alone, as before. Lower it if the card is always full. `KYTY_KEEP_TEXTURES_MB`. |
 | `advanced` | Fine tuning of the emulator. The values above are the built-in ones and right for most; change them to look for a fault or to compare speed. |
 | `advanced.asyncEarlyLabels` | Only with `graphics.asyncCompute`: lets the card wait for the separate queue, instead of the emulator. |
 | `advanced.upscaleGuard` | Replaces broken numbers in what DLSS, FSR and frame generation are given; they can turn the scene black. `0`: off. `1`: in the motion vectors, once per frame. `2`: also in colour and exposure, slower. |
@@ -114,9 +114,10 @@ matter are these, and in this order:
 
 ```json
 {
-  "graphics": { "rayTracing": false, "skipTextureLevels": 3, "largeTextureSize": 1024, "textureVramMb": 0, "keepTexturesMb": 256 },
+  "graphics": { "rayTracing": false, "skipTextureLevels": 3, "largeTextureSize": 512, "textureVramMb": 0, "keepTexturesMb": 128 },
   "upscaling": { "frameGeneration": { "enabled": false } },
-  "shaders": { "pauseOnCompile": { "mode": "auto", "maxMs": 2000, "cooldownMs": 1000, "budgetMs": 3000, "windowMs": 10000 } }
+  "shaders": { "pauseOnCompile": { "mode": "auto", "maxMs": 2000, "cooldownMs": 1000, "budgetMs": 3000, "windowMs": 10000 } },
+  "launcher": { "scale": "fast", "detail": "minimal" }
 }
 ```
 
@@ -124,9 +125,12 @@ matter are these, and in this order:
   cheap next to a scene whose textures the driver has taken back.
 - `display.width` and `display.height` are what the screen shows; what the card draws is below it. Set the
   render size in the launcher under Picture (or with the game patch `res1080-render-only.json`), because the
-  game's own table starts at 4K. On 1080p, the performance scale draws at 1024x576.
-- The collector that lets textures go now works from a share of what the card grants, so `keepTexturesMb` and
-  `textureVramMb` above are for going further than that.
+  game's own table starts at 4K. On 1080p, the fast scale draws at 768x432 and the performance scale at
+  1024x576. World detail `minimal` draws fewer objects and shadow views than `low`.
+- The collector that lets textures go now works from a share of what the card grants, and a 4 GB card keeps
+  only a small, capped set of prepared blocks instead of reserving two thirds of the card; `largeTextureSize`
+  512, `keepTexturesMb` and `textureVramMb` above go further than that. If textures look too soft, raise
+  `largeTextureSize` to `1024` or choose the performance scale.
 - The game holds itself while the driver builds a new shader. `maxMs`, `cooldownMs`, `budgetMs` and `windowMs`
   bound that. A card that is full adds to the same picture: the log line `Game paused` is the emulator's
   doing, and a long frame with `texture trimming` or `video memory` in it (F2, or `log.performance`) is the

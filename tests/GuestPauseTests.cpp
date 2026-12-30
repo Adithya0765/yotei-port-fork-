@@ -288,8 +288,8 @@ TEST(PauseLimit, DeadlinesAndCooldownsSaturate) {
 	EXPECT_EQ(limit.Deadline(), UINT64_MAX);
 	EXPECT_EQ(limit.End(1000 * MS, UINT64_MAX), PauseLimit::Cut::Max);
 	EXPECT_EQ(limit.NextAllowed(UINT64_MAX), UINT64_MAX);
-	const auto room_limit = PauseLimit {{.max_ns = 0, .cooldown_ns = 0, .budget_ns = 1000 * MS,
-	                                     .window_ns = 10'000 * MS}};
+	auto room_limit = PauseLimit {{.max_ns = 0, .cooldown_ns = 0, .budget_ns = 1000 * MS,
+	                               .window_ns = 10'000 * MS}};
 	room_limit.Begin(start);
 	EXPECT_EQ(room_limit.Deadline(), UINT64_MAX);
 	EXPECT_EQ(room_limit.End(1000 * MS, UINT64_MAX), PauseLimit::Cut::Budget);
@@ -341,14 +341,14 @@ TEST(GcBudget, SmallCardsReachTheirThresholds) {
 	using Libs::Graphics::TextureGcThresholds;
 	constexpr uint64_t GiB = 1024ull * 1024 * 1024;
 	// What the collector did before, in full.
-	const auto before = [](uint64_t b) {
+	const auto before = [GiB](uint64_t b) {
 		const uint64_t half  = GiB / 2;
 		const uint64_t thr   = std::min(b, 8 * GiB);
 		const uint64_t press = std::max(std::min(b - 6 * thr / 10, b - GiB), GiB + half);
 		const uint64_t crit  = std::max(std::min(b - 2 * thr / 10, b - half), 3 * GiB);
 		return std::tuple {press, crit, std::max(b, crit + half)};
 	};
-	const auto before_buffer = [](uint64_t b) {
+	const auto before_buffer = [GiB](uint64_t b) {
 		const uint64_t half  = GiB / 2;
 		const uint64_t thr   = std::min(b, 8 * GiB);
 		const uint64_t press = std::max(std::min(b - 6 * thr / 10, b - GiB), GiB);

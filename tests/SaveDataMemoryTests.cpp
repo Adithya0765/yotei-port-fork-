@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <type_traits>
 
 #ifdef _WIN32
 #include <process.h>
@@ -34,7 +35,11 @@ double GetTimeMs() {
 } // namespace Loader
 
 namespace Libs::LibKernel::FileSystem {
-void Mount(const std::filesystem::path& directory, const std::string& point, bool) {
+// The signature of kernel/fileSystem.h, all four parameters: a default value belongs to the
+// declaration only, so a definition of a three-parameter Mount here is a different function and the
+// one that libSaveData.cpp calls would stay undefined. The update folder means nothing to a save.
+void Mount(const std::filesystem::path& directory, const std::string& point, bool,
+           const std::filesystem::path&) {
 	g_mounted_directory = directory;
 	g_test_mounts[point] = directory;
 }
@@ -42,6 +47,16 @@ void Umount(const std::string& point) { g_test_mounts.erase(point); }
 std::filesystem::path GetRealFilename(const std::string& point) {
 	return g_test_mounts.at(point);
 }
+// Each of these is the function that the emulator code included above calls. A stub whose signature
+// drifts from kernel/fileSystem.h is a second overload and not the definition the linker looks for,
+// which shows up as a missing symbol only at the end of a long build; taking the address of the
+// name, with the type spelled out, is an error right here.
+static_assert(std::is_same_v<decltype(&Mount),
+                             void (*)(const std::filesystem::path&, const std::string&, bool,
+                                      const std::filesystem::path&)>);
+static_assert(std::is_same_v<decltype(&Umount), void (*)(const std::string&)>);
+static_assert(std::is_same_v<decltype(&GetRealFilename),
+                             std::filesystem::path (*)(const std::string&)>);
 } // namespace Libs::LibKernel::FileSystem
 
 namespace {

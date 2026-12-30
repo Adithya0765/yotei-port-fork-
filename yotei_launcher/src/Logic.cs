@@ -105,14 +105,22 @@ public static class Logic
         var (gpu, vram) = (info.Pc.Gpu, info.Pc.Vram);
         var rtx = Regex.IsMatch(gpu, @"\bRTX\b", RegexOptions.IgnoreCase);
         var strong = vram >= 8;
+        // A 4 GB card spends the whole game at the limit of what it has: what the driver takes back, and
+        // the reading of textures into RAM that follows, is what makes the game stand still there. So
+        // nothing that costs memory, and the shortest pauses for shaders.
+        var tight = vram is > 0 and <= 4;
         var fits = Outputs.Where(o => o.W <= info.Screen.W && o.H <= info.Screen.H && (o.W <= 1920 || strong) && (o.W <= 2560 || vram >= 16));
         s.Output = (fits.LastOrDefault() ?? Outputs[0]).Id;
         s.Scale = strong ? "quality" : vram >= 6 ? "balanced" : "performance";
         s.Upscaler = rtx ? "dlss" : "game";
-        s.RayTracing = rtx || Regex.IsMatch(gpu, @"RX\s?(6[4-9]|7[4-9]|9[0-9])\d\d", RegexOptions.IgnoreCase) || Regex.IsMatch(gpu, @"\bArc\b", RegexOptions.IgnoreCase);
-        s.Detail = strong ? "full" : "reduced";
-        s.TextureSkip = vram >= 12 ? 0 : strong ? 1 : 2;
-        s.FrameGen = info.FsrDir != "";
+        s.RayTracing = !tight && (rtx || Regex.IsMatch(gpu, @"RX\s?(6[4-9]|7[4-9]|9[0-9])\d\d", RegexOptions.IgnoreCase) || Regex.IsMatch(gpu, @"\bArc\b", RegexOptions.IgnoreCase));
+        s.Detail = strong ? "full" : tight ? "low" : "reduced";
+        s.TextureSkip = vram >= 12 ? 0 : strong ? 1 : tight ? 3 : 2;
+        s.TextureFloor = tight ? 1024 : 0;
+        s.KeepTexturesMb = tight ? 256 : 512;
+        s.PauseMaxMs = tight ? 2000 : 4000;
+        s.PauseBudgetMs = tight ? 3000 : 4000;
+        s.FrameGen = !tight && info.FsrDir != "";
         s.FrameGenMax = 20;
         s.Fps = 60;
         s.ShaderThreads = Math.Max(1, info.Threads / 2);
@@ -237,7 +245,12 @@ public static class Logic
         {
             ["KYTY_PERF_LOG"] = s.Logs ? "1" : "0", ["KYTY_ASYNC_COMPUTE"] = "0", ["KYTY_GPU_PROFILE"] = "0", ["KYTY_READ_AHEAD"] = "1", ["KYTY_SHADER_THREADS"] = Num(s.ShaderThreads),
             ["KYTY_AUTO_PAUSE_WAIT_WORDS"] = Num(s.WaitWords), ["KYTY_AUTO_PAUSE_DRAW_WORDS"] = Num(s.DrawWords), ["KYTY_AUTO_PAUSE_SUM_WORDS"] = Num(s.SumWords),
+            ["KYTY_PAUSE_MAX_MS"] = Num(s.PauseMaxMs), ["KYTY_PAUSE_COOLDOWN_MS"] = Num(s.PauseCooldownMs),
+            ["KYTY_PAUSE_BUDGET_MS"] = Num(s.PauseBudgetMs), ["KYTY_PAUSE_WINDOW_MS"] = Num(s.PauseWindowMs),
+            ["KYTY_WARMUP_THREADS"] = Num(s.WarmUpThreads), ["KYTY_TEXTURE_VRAM_MB"] = Num(s.TextureVramMb),
+            ["KYTY_KEEP_TEXTURES_MB"] = Num(s.KeepTexturesMb),
         };
+        if (s.TextureFloor != 0) env["KYTY_LARGE_TEXTURE_SIZE"] = Num(s.TextureFloor);
         if (!s.LeaveOutDraws) env["KYTY_AUTO_PAUSE_SKIP"] = "0";
         if (!s.SkipNonPausing) env["KYTY_ASYNC_SKIP_NONPAUSING"] = "0";
         return (args, env);

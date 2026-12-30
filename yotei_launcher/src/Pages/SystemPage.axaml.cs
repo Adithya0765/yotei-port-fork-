@@ -153,9 +153,9 @@ public sealed partial class Model
     // ---- the automatic pause ----
     public bool HoldsForBig => S.Compile == "auto";
     static readonly Settings Standard = new();
-    public bool PauseChanged => (S.WaitWords, S.DrawWords, S.SumWords, S.LeaveOutDraws, S.SkipNonPausing) != (Standard.WaitWords, Standard.DrawWords, Standard.SumWords, Standard.LeaveOutDraws, Standard.SkipNonPausing);
+    public bool PauseChanged => (S.WaitWords, S.DrawWords, S.SumWords, S.LeaveOutDraws, S.SkipNonPausing, S.PauseMaxMs, S.PauseCooldownMs, S.PauseBudgetMs, S.PauseWindowMs) != (Standard.WaitWords, Standard.DrawWords, Standard.SumWords, Standard.LeaveOutDraws, Standard.SkipNonPausing, Standard.PauseMaxMs, Standard.PauseCooldownMs, Standard.PauseBudgetMs, Standard.PauseWindowMs);
     public string PauseTitle => PauseChanged ? "You changed these values" : "These are the standard values";
-    public void StandardPause() => (S.WaitWords, S.DrawWords, S.SumWords, S.LeaveOutDraws, S.SkipNonPausing) = (Standard.WaitWords, Standard.DrawWords, Standard.SumWords, Standard.LeaveOutDraws, Standard.SkipNonPausing);
+    public void StandardPause() => (S.WaitWords, S.DrawWords, S.SumWords, S.LeaveOutDraws, S.SkipNonPausing, S.PauseMaxMs, S.PauseCooldownMs, S.PauseBudgetMs, S.PauseWindowMs) = (Standard.WaitWords, Standard.DrawWords, Standard.SumWords, Standard.LeaveOutDraws, Standard.SkipNonPausing, Standard.PauseMaxMs, Standard.PauseCooldownMs, Standard.PauseBudgetMs, Standard.PauseWindowMs);
 
     // ---- the advanced settings ----
     public bool AdvancedChanged { get { var (now, standard) = (S.ToNode(), Standard.ToNode()); return Settings.Advanced.Any(k => !JsonNode.DeepEquals(now[k], standard[k])); } }

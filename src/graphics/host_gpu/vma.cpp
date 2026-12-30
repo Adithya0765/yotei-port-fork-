@@ -17,6 +17,7 @@
 #include "common/alignment.h"
 #include "common/assert.h"
 #include "common/compileLimit.h"
+#include "common/envNumber.h"
 #include "common/logging/log.h"
 #include "common/profiler.h"
 #include "graphics/host_gpu/deviceLostDebug.h"
@@ -128,9 +129,14 @@ bool GraphicContext::CreateAllocator() {
 		return false;
 	}
 	if (physical_device_properties.deviceType == vk::PhysicalDeviceType::eDiscreteGpu) {
-		// Other device memory needs about 7.5 GiB, so cards up to 8 GiB reserve none for textures.
-		// NVIDIA drivers still keep host-placed textures in video memory while there is room.
-		constexpr uint64_t others = 7680ull << 20u;
+		// Other device memory needs about 7.5 GiB, so cards above 8 GiB keep that much for it.
+		// On the smaller NVIDIA cards host-placed textures are still kept in video memory by the
+		// driver while there is room, so every texture can be made host-preferred. Other drivers do
+		// not promise that: putting all textures in system memory there reads them over PCIe on
+		// every draw. They get two thirds of the card for block-compressed textures and leave the
+		// rest to render targets and buffers.
+		constexpr uint64_t MiB    = 1024ull * 1024;
+		constexpr uint64_t others = 7680ull * MiB;
 		uint64_t           local  = 0;
 		for (uint32_t heap = 0; heap < physical_device_memory_properties.memoryHeapCount; heap++) {
 			const auto& properties = physical_device_memory_properties.memoryHeaps[heap];
@@ -138,9 +144,17 @@ bool GraphicContext::CreateAllocator() {
 				local = std::max<uint64_t>(local, properties.size);
 			}
 		}
-		m_texture_device_limit = local > 8192ull << 20u ? local - others : 0;
-		if (const auto* limit = std::getenv("KYTY_TEXTURE_VRAM_MB"); limit != nullptr) {
-			m_texture_device_limit = std::strtoull(limit, nullptr, 10) << 20u;
+		if (local > 8ull * 1024 * MiB) {
+			m_texture_device_limit = local - others;
+		} else {
+			m_texture_device_limit =
+			    physical_device_properties.vendorID == NvidiaId ? 0 : local * 2 / 3;
+		}
+		// 0 or unset keeps the automatic share above; a positive number is MB of the card that
+		// block-compressed textures may take. Values past a terabyte are capped rather than wrapping.
+		if (const auto limit = Common::EnvWhole("KYTY_TEXTURE_VRAM_MB"); limit && *limit > 0) {
+			constexpr uint64_t MaxMb = uint64_t {1} << 20;
+			m_texture_device_limit   = std::min(*limit, MaxMb) * MiB;
 		}
 	}
 	return true;

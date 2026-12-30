@@ -60,6 +60,12 @@
             <ui:Row x:Name="SkipNonPausing" Title="Also when the wait would be short" Help="Fewer small stutters, but more objects appear late.&#x0a;skipNonPausing" Usable="{Binding S.LeaveOutDraws}">
               <CheckBox IsChecked="{Binding S.SkipNonPausing}"/>
             </ui:Row>
+            <ui:Row x:Name="PauseMax" Title="But hold for at most this long" Help="A longer wait is cut short and the game runs on; the effects keep being prepared either way. 0 is no limit.&#x0a;maxMs, in milliseconds">
+              <ui:Slide Minimum="0" Maximum="60000" Step="250" Value="{Binding S.PauseMaxMs}"/>
+            </ui:Row>
+            <ui:Row x:Name="PauseBudget" Title="And for at most this long in a window" Help="Within any one window (10 seconds unless windowMs is changed in config.json) the game moves, even with effects still being prepared. 0 is no limit.&#x0a;budgetMs, in milliseconds">
+              <ui:Slide Minimum="0" Maximum="60000" Step="250" Value="{Binding S.PauseBudgetMs}"/>
+            </ui:Row>
             <ui:Row x:Name="PauseReset" Classes="last" Title="{Binding PauseTitle}" Help="The standard ones come with this launcher." Usable="{Binding PauseChanged}">
               <Button Content="Back to standard" Click="OnPauseReset" AutomationProperties.Name="Back to the standard values"/>
             </ui:Row>

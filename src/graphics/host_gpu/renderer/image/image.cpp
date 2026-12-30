@@ -1,6 +1,7 @@
 #include "graphics/host_gpu/renderer/image/image.h"
 
 #include "common/assert.h"
+#include "common/envNumber.h"
 #include "common/logging/log.h"
 #include "common/profiler.h"
 #include "graphics/host_gpu/renderer/cache/streamBuffer.h"
@@ -800,6 +801,20 @@ static bool GetProperties(GraphicContext& graphics, const ImageInfo& info, vk::I
 // The finest level of a texture that is worth its memory. Smaller textures keep all levels.
 static constexpr uint32_t LARGE_TEXTURE_SIZE = 2048;
 
+// --skip-texture-levels only pays for itself on textures that are big enough for their finest level
+// to be worth little and to cost a quarter of them. A 4 GB card has room for fewer of those, and Ghost
+// of Yotei keeps a great many of 1024 and 2048-class ones, so the size may go down with
+// KYTY_LARGE_TEXTURE_SIZE. It must not change while textures are being made, and a value below 512
+// leaves the level out of textures that a user interface samples one to one.
+static uint32_t LargeTextureSize() noexcept {
+	static const uint32_t size = [] {
+		const auto asked = Common::EnvWhole("KYTY_LARGE_TEXTURE_SIZE");
+		return asked && *asked >= 512 && *asked <= 8192 ? static_cast<uint32_t>(*asked)
+		                                               : LARGE_TEXTURE_SIZE;
+	}();
+	return size;
+}
+
 uint32_t FirstLoadedLevel(const GraphicContext& graphics, const ImageInfo& info) {
 	if (info.all_levels || !info.IsBlock() || !info.IsTiled() || info.HasMetadata() ||
 	    info.type != Prospero::ImageType::kColor2D || info.resources.layers != 1 ||
@@ -809,7 +824,7 @@ uint32_t FirstLoadedLevel(const GraphicContext& graphics, const ImageInfo& info)
 	const auto size  = std::max(info.extent.width, info.extent.height);
 	uint32_t   level = 0;
 	while (level < graphics.skipped_texture_levels && level + 1 < info.resources.levels &&
-	       size >> level >= LARGE_TEXTURE_SIZE) {
+	       size >> level >= LargeTextureSize()) {
 		level++;
 	}
 	return level;
@@ -840,7 +855,10 @@ std::vector<GraphicContext::LevelKind> UsualLargeTextures(GraphicContext& graphi
 	                                                  {Guest::kBc7UNorm, vk::Format::eBc7UnormBlock},
 	                                                  {Guest::kBc7Srgb, vk::Format::eBc7SrgbBlock}};
 	constexpr vk::Extent2D sizes[] {{2048, 2048}, {4096, 4096}, {1024, 2048}, {2048, 1024}, {512, 2048},
-	                                {2048, 512},  {2048, 4096}, {4096, 2048}, {1024, 4096}, {4096, 1024}};
+	                                {2048, 512},  {2048, 4096}, {4096, 2048}, {1024, 4096}, {4096, 1024},
+	                                // Of these only some have a level left out, and only where
+	                                // KYTY_LARGE_TEXTURE_SIZE is low; see LargeTextureSize().
+	                                {1024, 1024}, {512, 1024},   {1024, 512}};
 	std::vector<GraphicContext::LevelKind> kinds;
 	ImageInfo                              info;
 	info.tile_mode = Prospero::TileMode::kStandard64KB;

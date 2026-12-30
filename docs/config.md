@@ -33,14 +33,18 @@ These are the launcher's settings, not the built-in defaults.
     "fsr": { "folder": "" },
     "frameGeneration": { "enabled": true, "maxPercent": 20 }
   },
-  "graphics": { "rayTracing": true, "skipTextureLevels": 1, "readbackLinearImages": true, "asyncCompute": false, "tessellation": false, "occlusionQueries": false, "relaxedShaderFloat": false, "lastParticleCount": false },
+  "graphics": { "rayTracing": true, "skipTextureLevels": 1, "largeTextureSize": 0, "textureVramMb": 0, "keepTexturesMb": 512, "readbackLinearImages": true, "asyncCompute": false, "tessellation": false, "occlusionQueries": true, "relaxedShaderFloat": false, "lastParticleCount": false },
   "advanced": {
     "asyncEarlyLabels": true, "upscaleGuard": 1, "fastImageClears": true, "narrowImageStages": true, "skipEmptySubmits": true, "loadInPlace": true, "emitterLoads": 3,
-    "rayTracingEarly": true, "uniformDescriptors": true, "vectorLoads": true, "drawSpin": 100, "protectGapPages": 64, "uploadGapPages": 32
+    "rayTracingEarly": true, "uniformDescriptors": true, "vectorLoads": true, "drawSpin": 100, "protectGapPages": 64, "uploadGapPages": 32, "chunks": 0
   },
   "shaders": {
-    "cache": true, "list": true, "background": true, "onDemand": true, "threads": 8, "readAhead": true,
-    "pauseOnCompile": { "mode": "auto", "auto": { "waitWords": 90000, "drawWords": 90000, "sumWords": 270000, "leaveOutDraws": true, "skipNonPausing": true } }
+    "cache": true, "list": true, "background": true, "onDemand": true, "threads": 8, "warmUpThreads": 0, "readAhead": true,
+    "pauseOnCompile": {
+      "mode": "auto",
+      "auto": { "waitWords": 90000, "drawWords": 90000, "sumWords": 270000, "leaveOutDraws": true, "skipNonPausing": true },
+      "maxMs": 4000, "cooldownMs": 1000, "budgetMs": 4000, "windowMs": 10000
+    }
   },
   "audio": { "output": "TV", "3d": false, "microphone": "" },
   "controller": { "lightColor": "", "vibration": 100, "speakerVolume": 50, "keyboardPlayer": 0, "keymap": { "Square": "Mouse:Left", "Pad:Square": "West", "MouseLook": "On" } },
@@ -68,6 +72,9 @@ These are the launcher's settings, not the built-in defaults.
 | `upscaling.fsr.folder` | Folder with `amd_fidelityfx_loader_vk.dll`. Not set: `fsr`, then the folder of `config.json`, then `fsr` next to the program. |
 | `graphics.lastParticleCount` | Only Ghost of Yotei 1.512. The game reads how many particles are alive in each effect and waits for the graphics card to know. `true` gives it the last finished count plus what was added since, so it does not wait; some effects still make it wait. Particles then stop or start again a few frames late. Off by default; also `KYTY_LAST_PARTICLE_COUNT=1`, and `2` waits as usual and compares the counts in the performance log. |
 | `graphics.asyncCompute` | Runs the cloth work of Ghost of Yotei on a separate queue of the card, beside the picture. Off by default; also `KYTY_ASYNC_COMPUTE=1`. |
+| `graphics.largeTextureSize` | A texture must be at least this wide or tall for `skipTextureLevels` to leave its finest level out. `0` or unset: 2048. Other values: 512 to 8192; anything else falls back to 2048. A 4 GB card has room for fewer textures than the game wants, and most of what it lacks are 1024 and 2048-class ones, so `1024` there finds memory that `skipTextureLevels` alone never reaches. The price is that more of them look soft up close. `KYTY_LARGE_TEXTURE_SIZE`. |
+| `graphics.textureVramMb` | How much of the card block-compressed textures may take before new ones go to system memory. `0` or unset: automatic. On a card above 8 GB, textures may take all but 7.5 GB; on an NVIDIA card of 8 GB or less they are placed host-preferred and the driver keeps them on the card while there is room; on other vendors' cards of 8 GB or less they may take two thirds of the card, leaving the rest for render targets and buffers. `KYTY_TEXTURE_VRAM_MB`. |
+| `graphics.keepTexturesMb` | Textures that the game still has in memory stay made for this many MB, so that a scene change does not build them again. 512 by default (256 on a suggested 4 GB setup). `0`: idle textures leave by their age alone, as before. Lower it if the card is always full. `KYTY_KEEP_TEXTURES_MB`. |
 | `advanced` | Fine tuning of the emulator. The values above are the built-in ones and right for most; change them to look for a fault or to compare speed. |
 | `advanced.asyncEarlyLabels` | Only with `graphics.asyncCompute`: lets the card wait for the separate queue, instead of the emulator. |
 | `advanced.upscaleGuard` | Replaces broken numbers in what DLSS, FSR and frame generation are given; they can turn the scene black. `0`: off. `1`: in the motion vectors, once per frame. `2`: also in colour and exposure, slower. |
@@ -85,6 +92,10 @@ These are the launcher's settings, not the built-in defaults.
 | `shaders.onDemand` | A start loads the shader pipelines that the last four sessions used, and the game loads any other from `_PipelineCache` when it needs it, which takes a few milliseconds at most. `false` loads all at the start, which takes several GB of memory. Needs `shaders.cache`. On by default; also `KYTY_PIPELINES_ON_DEMAND=0` or `--no-pipelines-on-demand`. The file `.shaders.used` there names what was used; it can be deleted, and the next start then checks every pipeline. |
 | `shaders.pauseOnCompile.mode` | `auto` holds the game only for large shaders, `always` for all, `never` for none. |
 | `shaders.pauseOnCompile.auto` | Sizes in SPIR-V words above which `auto` holds the game: for a shader the game waits for (`waitWords`), for a draw (`drawWords`), and for everything being built (`sumWords`). `leaveOutDraws` leaves small draws out until their shader is there. `skipNonPausing` does so for more of the draws, those whose shader is too small to pause for (up to `waitWords`). |
+| `shaders.pauseOnCompile.maxMs` | How long one of those holds can last at most, 4000 ms by default. The driver compiles go on either way, so a longer wait only costs the scene: the game is let go and holds again a moment later if it must. `0`: no limit, which is how it was before. `KYTY_PAUSE_MAX_MS`. |
+| `shaders.pauseOnCompile.cooldownMs` | The least the game runs between two holds that were cut short, 1000 ms by default. `0`: no cooldown. `KYTY_PAUSE_COOLDOWN_MS`. |
+| `shaders.pauseOnCompile.budgetMs`, `shaders.pauseOnCompile.windowMs` | The most that may be spent holding within a window: 4000 ms of any 10000 ms by default. Two areas of Ghost of Yotei can take a minute of compiles; without a budget the picture stands still for all of it. `0` turns the budget off; `windowMs` `0` does too. `KYTY_PAUSE_BUDGET_MS`, `KYTY_PAUSE_WINDOW_MS`. |
+| `shaders.warmUpThreads` | Threads that fill the shader cache before the game starts, which is the long part of a first run and of the first visit to a new area. `0`: all that the processor has. `KYTY_WARMUP_THREADS`. The live compiles of `shaders.threads` go on while you play and therefore leave cores to the game; these do not, because nothing of the game runs yet. |
 | `audio.output` | `TV`, `AVReceiver`, `SoundBar` or `Headphones`. |
 | `controller.lightColor` | `#RRGGBB`. Not set: the game chooses. |
 | `controller.keymap` | Same names as `--keymap`. |
@@ -95,3 +106,32 @@ These are the launcher's settings, not the built-in defaults.
 | `launcher` | Only for the launcher; the emulator skips it. |
 
 If DLSS or frame generation is on but its DLL is missing, the emulator prints a warning and runs without it.
+
+## A card with 4 GB
+
+The launcher's "Suggest for this PC" does all of this by itself. By hand, the settings that
+matter are these, and in this order:
+
+```json
+{
+  "graphics": { "rayTracing": false, "skipTextureLevels": 3, "largeTextureSize": 1024, "textureVramMb": 0, "keepTexturesMb": 256 },
+  "upscaling": { "frameGeneration": { "enabled": false } },
+  "shaders": { "pauseOnCompile": { "mode": "auto", "maxMs": 2000, "cooldownMs": 1000, "budgetMs": 3000, "windowMs": 10000 } }
+}
+```
+
+- Nothing that costs video memory: ray tracing and frame generation are the first to go. A hold of the game is
+  cheap next to a scene whose textures the driver has taken back.
+- `display.width` and `display.height` are what the screen shows; what the card draws is below it. Set the
+  render size in the launcher under Picture (or with the game patch `res1080-render-only.json`), because the
+  game's own table starts at 4K. On 1080p, the performance scale draws at 1024x576.
+- The collector that lets textures go now works from a share of what the card grants, so `keepTexturesMb` and
+  `textureVramMb` above are for going further than that.
+- The game holds itself while the driver builds a new shader. `maxMs`, `cooldownMs`, `budgetMs` and `windowMs`
+  bound that. A card that is full adds to the same picture: the log line `Game paused` is the emulator's
+  doing, and a long frame with `texture trimming` or `video memory` in it (F2, or `log.performance`) is the
+  card's.
+- The first start is slow whatever the settings are: 900 and more shaders are built once and stored in
+  `_PipelineCache`. Before the game starts, the stored shader list is rebuilt with every processor thread
+  (`shaders.warmUpThreads` 0, the default); `shaders.threads` only limits the live compiles during play. Play
+  through a new area once and the second visit is fast.

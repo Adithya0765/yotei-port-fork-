@@ -114,6 +114,13 @@ Most speed-ups are on by default. The launcher has the most useful switches unde
 | `KYTY_AUTO_PAUSE_WAIT_WORDS` | 20000 | From which size on a shader pauses the game. Higher means fewer pauses and more hitches; we use 90000. |
 | `KYTY_AUTO_PAUSE_DRAW_WORDS` | 60000 | The same for draws that can be left out until their shader is ready; we use 90000. |
 | `KYTY_AUTO_PAUSE_SUM_WORDS` | 30000 per build thread | The same for all shaders that are waited for at once; we use 270000. |
+| `KYTY_PAUSE_MAX_MS` | 4000 | How long one such pause can last at most. The compiles go on in their own threads either way, so a longer hold only costs the scene: the game is let go and holds again a moment later. `0` holds for as long as the driver needs, which is what it did before. |
+| `KYTY_PAUSE_BUDGET_MS`, `KYTY_PAUSE_WINDOW_MS` | 4000 of 10000 | The most that may be spent holding within a window. A new area can take a minute of compiles; without a budget the picture stands still for all of it. `0` is no limit. |
+| `KYTY_PAUSE_COOLDOWN_MS` | 1000 | How long the game runs at least between two holds that were cut short. |
+| `KYTY_WARMUP_THREADS` | all | Threads that fill the shader cache before the game starts. `KYTY_SHADER_THREADS` is there to leave cores to the game while you play; it does not hold the cache back any more. |
+| `KYTY_LARGE_TEXTURE_SIZE` | 2048 | A texture must be at least this wide or tall for `--skip-texture-levels` to leave its finest level out. `512` to `8192`; anything else or unset is `2048`. `1024` finds memory on a 4 GB card that the levels alone never reach, at the price of soft textures in more places. |
+| `KYTY_TEXTURE_VRAM_MB` | auto | How much of the graphics card block-compressed textures may take before new ones go to system memory. `0` or unset is automatic: on NVIDIA cards of 8 GB or less the driver keeps host-placed textures on the card while there is room; other vendors keep two thirds of the card for textures; above 8 GB textures may take all but 7.5 GB. |
+| `KYTY_KEEP_TEXTURES_MB` | 512 | Idle textures that stay prepared for reuse, in MB. `0` frees them by age alone. Lower it if the card is always full. |
 | `KYTY_PERF_LOG=0` | on | Turns off the statistics that are written to stderr every two seconds |
 | `KYTY_MEMORY_MAP=60` | off | Every so many seconds, writes to stderr what the game's 12.4 GB of memory are used for: how much is in RAM, unused, in textures or buffers, or still as it was read from a file. Values that need 30 s without a change are 0 at first. |
 | `KYTY_TRIM_TEXTURES=0` | on | Keeps textures in RAM that the graphics card has too. Without it, they make room while less than 8 GB are available. |
@@ -124,11 +131,42 @@ Most speed-ups are on by default. The launcher has the most useful switches unde
 | `KYTY_HUDLESS=0` | on | With `--frame-generation`: gives AMD's library only the finished picture, so the game's UI moves along with the camera in generated frames |
 | `KYTY_DEPTH_BIAS=0` | on | Goes back to the old depth bias of shadow maps |
 
+### A graphics card with 4 GB
+
+The game wants more than it has, so the work is to keep it from taking memory back: the driver
+doing that, and the textures being read into RAM afterwards, are the freezes that are not the
+shaders'. In order:
+
+- No ray tracing and no frame generation. Both are memory first, frames second.
+- A small render size. What the screen shows is `--screen-width`; what the card draws is set by the
+  launcher under Picture, or by a file of `game_patches` such as `res1080-render-only.json`. The
+  performance scale draws at 1024x576 and upscales to 1080p, which is where a 4 GB card has room to
+  breathe.
+- `--skip-texture-levels 3` and `KYTY_LARGE_TEXTURE_SIZE=1024` (or `512` for more room), which also
+  leaves the finest levels out of the 1024-wide and 512-wide textures, not only the 2048-wide ones.
+  The world looks a little soft up close; the frames do not stop.
+- `KYTY_PAUSE_MAX_MS=2000 KYTY_PAUSE_BUDGET_MS=3000`, so that a burst of compiles holds the game for
+  two seconds at a time instead of twenty, with at least a second of play between holds.
+- `graphics.keepTexturesMb` 256 instead of the default 512 leaves less memory sitting in idle
+  textures; `graphics.textureVramMb` stays at 0 for the automatic texture placement described above.
+- The launcher's "Suggest for this PC" does all of it: with an emulator that reads `config.json` it
+  writes these settings there, and starts an older emulator with the matching environment variables
+  and options.
+
+The long part of a first run, and of the first visit to a new area, is the shader cache: 900 and more
+shaders are built once and stored in `_PipelineCache`. Before the game starts, the stored shader list
+is rebuilt with every processor thread (`KYTY_WARMUP_THREADS`, all by default) instead of the live
+compile limit, so that work finishes sooner. The very first start still has to build shaders it has
+never seen while the game runs; the pause limits keep those from stopping the picture for long, and
+later starts reuse what was stored.
+
 ### Known problems
 
 - With frame generation, the game's UI is part of the generated picture.
 - 8 GB of video memory is only just enough. Textures can be reloaded when the scene changes.
 - The first minutes after a start are slower.
+- The game holds itself while the driver builds a shader, and the log says so: `Game paused ... for
+  shader compilation`. `KYTY_PAUSE_MAX_MS` and its friends bound that; see above.
 
 ## Building
 

@@ -802,7 +802,9 @@ void PipelineCache::WarmUp(const std::filesystem::path& path, std::stop_token st
 		WarmUpActiveGuard(const WarmUpActiveGuard&)            = delete;
 		WarmUpActiveGuard& operator=(const WarmUpActiveGuard&) = delete;
 	};
-	const auto threads = static_cast<uint32_t>(Common::ParallelThreads());
+	// All of the processor: nothing of the game runs yet, so KYTY_SHADER_THREADS is not a reason to
+	// leave cores idle. See Common::WarmUpThreads().
+	const auto threads = static_cast<uint32_t>(Common::WarmUpThreads());
 	WarmUpActiveGuard active_guard(threads);
 
 	const auto start            = std::chrono::steady_clock::now();
@@ -1043,7 +1045,7 @@ void PipelineCache::WarmUp(const std::filesystem::path& path, std::stop_token st
 	const auto           run    = [&] {
 		SetShaderWarmUpPhase(ShaderWarmUpPhase::CompilingPipelines);
 		SetShaderWarmUpPipelineCounts(0, static_cast<uint32_t>(jobs.size()));
-		Common::ParallelFor(jobs.size(), [&](size_t i) {
+		Common::WarmUpFor(jobs.size(), [&](size_t i) {
 			auto& job = jobs[i];
 			if (stop.stop_requested()) {
 				return;
@@ -1293,7 +1295,7 @@ std::vector<const GraphicsPipelineKey*> PipelineCache::LoadShaderList(std::stop_
 	SetShaderWarmUpPhase(ShaderWarmUpPhase::RebuildingShaders);
 	SetShaderWarmUpPipelineCounts(0, static_cast<uint32_t>(missing.size()));
 	std::vector<std::optional<RebuiltModule>> results(missing.size());
-	Common::ParallelFor(missing.size(), [&](size_t i) {
+	Common::WarmUpFor(missing.size(), [&](size_t i) {
 		if (stop.stop_requested()) {
 			return;
 		}
@@ -1759,7 +1761,7 @@ void PipelineCache::MergeListedModules(std::stop_token stop) {
 		std::ranges::move(MergeVariants(found->second, inputs), std::back_inserter(merges));
 	}
 	std::vector<std::optional<RebuiltModule>> results(merges.size());
-	Common::ParallelFor(merges.size(), [&](size_t i) {
+	Common::WarmUpFor(merges.size(), [&](size_t i) {
 		if (!stop.stop_requested()) results[i] = RebuildModule(merges[i]);
 	});
 	uint32_t merged = 0;
@@ -2506,7 +2508,7 @@ std::vector<const GraphicsPipelineKey*> PipelineCache::LoadShaderManifest(
 		SetShaderWarmUpPhase(ShaderWarmUpPhase::RebuildingShaders);
 		SetShaderWarmUpPipelineCounts(0, static_cast<uint32_t>(missing.size()));
 		std::vector<std::optional<RebuiltModule>> results(missing.size());
-		Common::ParallelFor(missing.size(), [&](size_t i) {
+		Common::WarmUpFor(missing.size(), [&](size_t i) {
 			if (stop.stop_requested()) {
 				return;
 			}

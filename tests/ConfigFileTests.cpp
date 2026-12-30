@@ -58,7 +58,11 @@ protected:
 		                        "KYTY_VECTOR_LOADS",
 		                        "KYTY_DRAW_SPIN",
 		                        "KYTY_PROTECT_MAX_GAP_PAGES",
-		                        "KYTY_BDA_MAX_GAP_PAGES"}) {
+		                        "KYTY_BDA_MAX_GAP_PAGES",
+		                        "KYTY_LARGE_TEXTURE_SIZE", "KYTY_TEXTURE_VRAM_MB",
+		                        "KYTY_KEEP_TEXTURES_MB", "KYTY_WARMUP_THREADS",
+		                        "KYTY_PAUSE_MAX_MS", "KYTY_PAUSE_COOLDOWN_MS",
+		                        "KYTY_PAUSE_BUDGET_MS", "KYTY_PAUSE_WINDOW_MS"}) {
 			SetVariable(name, "");
 		}
 	}
@@ -111,14 +115,15 @@ TEST_F(ConfigFile, FullExample) {
     "fsr": { "folder": "" },
     "frameGeneration": { "enabled": true, "maxPercent": 20 }
   },
-  "graphics": { "rayTracing": true, "skipTextureLevels": 1, "readbackLinearImages": true, "asyncCompute": false, "tessellation": false, "occlusionQueries": false, "relaxedShaderFloat": false, "lastParticleCount": true },
+  "graphics": { "rayTracing": true, "skipTextureLevels": 1, "largeTextureSize": 1024, "textureVramMb": 2600, "keepTexturesMb": 512, "readbackLinearImages": true, "asyncCompute": false, "tessellation": false, "occlusionQueries": false, "relaxedShaderFloat": false, "lastParticleCount": true },
   "advanced": {
     "asyncEarlyLabels": false, "upscaleGuard": 2, "fastImageClears": false, "narrowImageStages": true, "skipEmptySubmits": false, "loadInPlace": true, "emitterLoads": 3,
     "rayTracingEarly": false, "uniformDescriptors": true, "vectorLoads": false, "drawSpin": 100, "protectGapPages": 0, "uploadGapPages": 48, "chunks": 2
   },
   "shaders": {
-    "cache": true, "list": true, "background": false, "onDemand": false, "threads": 8, "readAhead": true,
-    "pauseOnCompile": { "mode": "auto", "auto": { "waitWords": 90000, "drawWords": 90000, "sumWords": 270000, "leaveOutDraws": true, "skipNonPausing": true } }
+    "cache": true, "list": true, "background": false, "onDemand": false, "threads": 8, "warmUpThreads": 6, "readAhead": true,
+    "pauseOnCompile": { "mode": "auto", "auto": { "waitWords": 90000, "drawWords": 90000, "sumWords": 270000, "leaveOutDraws": true, "skipNonPausing": true },
+                         "maxMs": 2500, "cooldownMs": 750, "budgetMs": 3000, "windowMs": 12000 }
   },
   "audio": { "output": "TV", "3d": false, "microphone": "" },
   "controller": { "lightColor": "", "vibration": 100, "speakerVolume": 50, "keyboardPlayer": 0, "keymap": { "Square": "Mouse:Left", "Pad:Square": "West", "MouseLook": "On" } },
@@ -155,6 +160,14 @@ TEST_F(ConfigFile, FullExample) {
 	EXPECT_EQ(Variable("KYTY_AUTO_PAUSE_SUM_WORDS"), "270000");
 	EXPECT_EQ(Variable("KYTY_AUTO_PAUSE_SKIP"), "1");
 	EXPECT_EQ(Variable("KYTY_ASYNC_SKIP_NONPAUSING"), "1");
+	EXPECT_EQ(Variable("KYTY_LARGE_TEXTURE_SIZE"), "1024");
+	EXPECT_EQ(Variable("KYTY_TEXTURE_VRAM_MB"), "2600");
+	EXPECT_EQ(Variable("KYTY_KEEP_TEXTURES_MB"), "512");
+	EXPECT_EQ(Variable("KYTY_WARMUP_THREADS"), "6");
+	EXPECT_EQ(Variable("KYTY_PAUSE_MAX_MS"), "2500");
+	EXPECT_EQ(Variable("KYTY_PAUSE_COOLDOWN_MS"), "750");
+	EXPECT_EQ(Variable("KYTY_PAUSE_BUDGET_MS"), "3000");
+	EXPECT_EQ(Variable("KYTY_PAUSE_WINDOW_MS"), "12000");
 	EXPECT_EQ(Variable("KYTY_ASYNC_EARLY_LABELS"), "0");
 	EXPECT_EQ(Variable("KYTY_UPSCALE_GUARD"), "2");
 	EXPECT_EQ(Variable("KYTY_SNORM_IMAGE_CLEARS"), "0");

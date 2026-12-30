@@ -34,8 +34,11 @@ static class LogicTests
         foreach (var (path, value) in new[]
         {
             ("game.folder", "\"game\""), ("game.patch", "\"game_patch.json\""), ("display.width", "2560"), ("display.height", "1440"), ("display.hideCursor", "true"), ("display.presentMode", "\"Mailbox\""),
-            ("upscaling.dlss.enabled", "true"), ("upscaling.dlss.folder", "\"\""), ("upscaling.frameGeneration.maxPercent", "20"), ("graphics.skipTextureLevels", "1"), ("shaders.threads", "8"),
+            ("upscaling.dlss.enabled", "true"), ("upscaling.dlss.folder", "\"\""), ("upscaling.frameGeneration.maxPercent", "20"), ("graphics.skipTextureLevels", "1"),
+            ("graphics.textureVramMb", "0"), ("graphics.keepTexturesMb", "512"), ("shaders.threads", "8"), ("shaders.warmUpThreads", "0"),
             ("shaders.pauseOnCompile.mode", "\"auto\""), ("shaders.pauseOnCompile.auto.waitWords", "90000"), ("shaders.pauseOnCompile.auto.sumWords", "270000"), ("shaders.pauseOnCompile.auto.skipNonPausing", "true"),
+            ("shaders.pauseOnCompile.maxMs", "4000"), ("shaders.pauseOnCompile.cooldownMs", "1000"), ("shaders.pauseOnCompile.budgetMs", "4000"), ("shaders.pauseOnCompile.windowMs", "10000"),
+            ("graphics.largeTextureSize", "0"),
             ("audio.3d", "false"), ("controller.lightColor", "\"\""), ("controller.keymap.Square", "\"Mouse:Left\""), ("controller.keymap.MouseLook", "none"), ("log.output", "\"Silent\""), ("arguments", "[]"),
             ("graphics.asyncCompute", "false"), ("graphics.tessellation", "false"), ("graphics.occlusionQueries", "true"), ("shaders.background", "true"), ("advanced.asyncEarlyLabels", "true"), ("advanced.upscaleGuard", "1"), ("advanced.emitterLoads", "3"),
             ("advanced.drawSpin", "100"), ("advanced.protectGapPages", "64"), ("advanced.uploadGapPages", "32"), ("advanced.chunks", "0"),
@@ -48,6 +51,7 @@ static class LogicTests
             EmulatorExe = "versions/0.3.0/kyty_emulator.exe", GameDir = "F:\\Spiele\\Yōtei", UpdateDir = "F:\\Spiele\\new", DlssDir = "D:\\d", FsrDir = "mine/fsr", Output = "1920x1080", Scale = "balanced", Upscaler = "game", DlssPreset = "K", Fps = 30, FrameGen = false, FrameGenMax = 55,
             RayTracing = false, Detail = "low", TextureSkip = 3, Fullscreen = false, Hdr = true, Stretch = true, PresentMode = "Fifo", Gpu = 1, MouseLook = "never", MouseSpeed = 1.3, LightMode = "mine", LightColor = "#112233", Vibration = 40, Speaker = 10,
             Backup = false, Minimize = false, Language = 4, Audio = "Headphones", Audio3d = true, SkipIntro = false, Overlay = false, Logs = true, TrophyNotice = false, TrophySeconds = 9, Above = true, Compile = "never", ShaderThreads = 15, AmdCpu = true,
+            PauseMaxMs = 2500, PauseCooldownMs = 750, PauseBudgetMs = 3000, PauseWindowMs = 12000, TextureFloor = 1024, TextureVramMb = 2600, KeepTexturesMb = 1024, WarmUpThreads = 6,
             Extra = "--flush-draws 5 --mic \"My mic\"", CheckUpdates = false, Suggested = true, Patches = ["a.json"], WaitWords = 1000, DrawWords = 2000, SumWords = 3000, LeaveOutDraws = false, SkipNonPausing = false,
             AsyncCompute = true, Tessellation = true, LastParticleCount = true, OcclusionQueries = false, AsyncEarlyLabels = false, FastImageClears = false, NarrowImageStages = false, SkipEmptySubmits = false, LoadInPlace = false, RayTracingEarly = false, UniformDescriptors = false, VectorLoads = false, BackgroundShaders = false,
             UpscaleGuard = 2, EmitterLoads = 1, DrawSpin = 250, ProtectGapPages = 0, UploadGapPages = 48, Chunks = 1,
@@ -57,6 +61,7 @@ static class LogicTests
         Same(Config.Read(Written(full)).ToJson(), full.ToJson(), "round trip through config.json");
         var standard = new Settings().ToNode();
         foreach (var key in Settings.Advanced) Yes(!JsonNode.DeepEquals(full.ToNode()[key], standard[key]), "the round trip changes " + key);
+        Yes(!Settings.Advanced.Contains("textureFloor"), "texture floor is not an advanced option");
         foreach (var look in new[] { "auto", "always", "never" }) foreach (var pad in new[] { false, true })
             Same(Config.Read(Written(With(x => x.MouseLook = look), pad: pad)).MouseLook, look, "mouse look with a controller: " + pad);
         var none = With(x => { x.Keys = x.Keys.ToDictionary(p => p.Key, _ => ""); x.PadKeys = x.PadKeys.ToDictionary(p => p.Key, _ => ""); });
@@ -254,6 +259,16 @@ static class LogicTests
         Yes(small.Output == "1920x1080" && small.Upscaler == "game" && !small.RayTracing && small.TextureSkip == 2, "small card");
         Yes(Best("AMD Radeon RX 6800 XT", 16, 3840, 2160).RayTracing, "RX 6800");
         Yes(Best("AMD Radeon RX 580 Series", 8, 1366, 768) is { Output: "1280x720", RayTracing: false }, "RX 580");
+        var tiny = Best("NVIDIA GeForce GTX 1650", 4, 1920, 1080);
+        Yes(!tiny.RayTracing && !tiny.FrameGen && tiny.Detail == "low" && tiny.TextureSkip == 3 &&
+            tiny.TextureFloor == 1024 && tiny.KeepTexturesMb == 256 && tiny.PauseMaxMs == 2000 && tiny.PauseBudgetMs == 3000 &&
+            tiny.Scale == "performance" && tiny.Output == "1920x1080", "4 GB card");
+        var env = Logic.BuildLaunch(tiny, facts).Env;
+        Yes(env["KYTY_PAUSE_MAX_MS"] == "2000" && env["KYTY_PAUSE_COOLDOWN_MS"] == "1000" &&
+            env["KYTY_PAUSE_BUDGET_MS"] == "3000" && env["KYTY_PAUSE_WINDOW_MS"] == "10000" &&
+            env["KYTY_LARGE_TEXTURE_SIZE"] == "1024" && env["KYTY_KEEP_TEXTURES_MB"] == "256" &&
+            env["KYTY_TEXTURE_VRAM_MB"] == "0" && env["KYTY_WARMUP_THREADS"] == "0", "4 GB environment");
+        Yes(!Logic.BuildLaunch(Best("NVIDIA GeForce RTX 3070 Ti", 8, 2560, 1440), facts).Env.ContainsKey("KYTY_LARGE_TEXTURE_SIZE"), "no floor for 8 GB");
 
         // Every preset key is unique and allowed.
         foreach (var name in new[] { "mouse", "kyty", "pad" })
@@ -278,6 +293,8 @@ static class LogicTests
         Yes(bad is { Output: "2560x1440", FrameGenMax: 100, LightColor: "#F0AE14", Hdr: false, Fps: 60, Gpu: 2, TextureSkip: 1 } && bad.Keys["Cross"] == "Space" && bad.Keys["L1"] == "X", "damaged settings");
         var turned = With(x => { x.Hdr = true; x.MouseSpeed = 2.5; x.Keys = new(x.Keys) { ["Cross"] = "'" }; });
         Same(Settings.Parse(turned.ToJson()).ToJson(), turned.ToJson(), "round trip");
+        var clamped = Settings.Parse("""{"textureFloor":256,"pauseCooldownMs":-5,"pauseWindowMs":999999,"textureVramMb":-1,"keepTexturesMb":1048577,"warmUpThreads":100}""");
+        Yes(clamped is { TextureFloor: 0, PauseCooldownMs: 0, PauseWindowMs: 60000, TextureVramMb: 0, KeepTexturesMb: 1048576, WarmUpThreads: 64 }, "ranges and unusable texture floors");
 
         ConfigFile();
         Files();

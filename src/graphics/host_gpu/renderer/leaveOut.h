@@ -157,12 +157,14 @@ struct Stats {
 inline void Print(FILE* out, Stats& stats) {
 	const auto counts = Common::GuestPause::TakeCounts();
 	std::fprintf(out,
-	             "  AUTO_PAUSE: compiles without a pause %llu (%.0f ms), pauses %llu (%.0f ms) | draws "
-	             "left out %llu | draw pipelines:",
+	             "  AUTO_PAUSE: compiles without a pause %llu (%.0f ms), pauses %llu (%.0f ms, %llu ended "
+	             "by their limit, %llu stalls not begun) | draws left out %llu | draw pipelines:",
 	             static_cast<unsigned long long>(counts.unpaused),
 	             static_cast<double>(counts.unpaused_ns) / 1e6,
 	             static_cast<unsigned long long>(counts.pauses),
 	             static_cast<double>(counts.paused_ns) / 1e6,
+	             static_cast<unsigned long long>(counts.cut),
+	             static_cast<unsigned long long>(counts.deferred),
 	             static_cast<unsigned long long>(stats.draws_left_out));
 	for (size_t i = 0; i < stats.pipelines.size(); i++) {
 		if (stats.pipelines[i] != 0) {

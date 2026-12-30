@@ -268,6 +268,151 @@ private:
 	uint64_t             m_immediate_since = UINT64_MAX;
 };
 
+// How long the game may stand still for one burst of compiles.
+//
+// --pause-on-compile and --auto-pause-on-compile hold the guest while the driver works, which is
+// right for a second and wrong for a minute. The sizes of the shaders say nothing about how long
+// the driver takes, so a slow card, a 4 GB one that also has to wait for memory, or the first visit
+// to a new area would freeze the picture for tens of seconds at a time. The compiles go on in their
+// own threads either way, so a pause that runs too long only costs the player the scene.
+//
+// max_ns ends a pause that runs longer, cooldown_ns is the least the guest runs before another one
+// may begin, and budget_ns is the most that may be spent paused within window_ns. 0 turns a limit
+// off. KYTY_PAUSE_MAX_MS, KYTY_PAUSE_COOLDOWN_MS, KYTY_PAUSE_BUDGET_MS, KYTY_PAUSE_WINDOW_MS.
+class PauseLimit final {
+public:
+	// A pause of four seconds shows the player that something is happening without hiding the scene
+	// behind it; a new area of Ghost of Yotei takes up to a minute of compiles, so it gets several
+	// of those and runs in between. 40 % of any ten seconds is the most a game may stand still
+	// before the freezes are the problem rather than the shaders.
+	static constexpr uint64_t MS                  = 1000'000;
+	static constexpr uint64_t DEFAULT_MAX_NS      = 4000 * MS;
+	static constexpr uint64_t DEFAULT_COOLDOWN_NS = 1000 * MS;
+	static constexpr uint64_t DEFAULT_BUDGET_NS   = 4000 * MS;
+	static constexpr uint64_t DEFAULT_WINDOW_NS   = 10'000 * MS;
+
+	struct Limits {
+		uint64_t max_ns      = DEFAULT_MAX_NS;
+		uint64_t cooldown_ns = DEFAULT_COOLDOWN_NS;
+		uint64_t budget_ns   = DEFAULT_BUDGET_NS;
+		uint64_t window_ns   = DEFAULT_WINDOW_NS;
+	};
+
+	// Which limit ended a pause.
+	enum class Cut : uint8_t { None, Max, Budget };
+
+	PauseLimit(): PauseLimit(Limits {}) {}
+	explicit PauseLimit(Limits limits): m_limits(Normalize(limits)) {}
+
+	[[nodiscard]] const Limits& GetLimits() const noexcept { return m_limits; }
+	// Whether a pause may begin now. Only asked while none runs; the timing thread is the only one
+	// that ever begins or ends one.
+	[[nodiscard]] bool Allows(uint64_t now) const noexcept {
+		return !m_running && now >= m_allowed_from && Room(now) != 0;
+	}
+	// The earliest moment a pause may begin. Always later than `now` when Allows(now) is false, so
+	// that the thread which waits for it can never spin.
+	[[nodiscard]] uint64_t NextAllowed(uint64_t now) const noexcept {
+		if (Allows(now)) {
+			return now;
+		}
+		uint64_t next = SaturatingAdd(now, 1);
+		if (m_running) {
+			next = std::max(next, m_deadline);
+		} else {
+			next = std::max(next, m_allowed_from);
+		}
+		if (Room(now) == 0) {
+			next = std::max(next, SaturatingAdd(m_window_begin, m_limits.window_ns));
+		}
+		return next;
+	}
+
+	// A pause begins; it ends by itself latest at Deadline().
+	void Begin(uint64_t now) noexcept {
+		Roll(now);
+		const uint64_t room      = Room(now);
+		const bool     has_max   = m_limits.max_ns != 0;
+		const bool     has_room  = room != UINT64_MAX;
+		const uint64_t by_max    = has_max ? SaturatingAdd(now, m_limits.max_ns) : UINT64_MAX;
+		const uint64_t by_budget = has_room ? SaturatingAdd(now, room) : UINT64_MAX;
+		m_running                = true;
+		// Remember which limit won, so End does not have to guess it from the deadline. A limit that
+		// saturates the clock still counts as reached at UINT64_MAX; ties go to max as before.
+		if (has_max && (!has_room || by_max <= by_budget)) {
+			m_deadline = by_max;
+			m_cause    = Cut::Max;
+		} else if (has_room) {
+			m_deadline = by_budget;
+			m_cause    = Cut::Budget;
+		} else {
+			m_deadline = UINT64_MAX;
+			m_cause    = Cut::None;
+		}
+	}
+	// When the running pause must end whatever else is going on, or UINT64_MAX.
+	[[nodiscard]] uint64_t Deadline() const noexcept {
+		return m_running ? m_deadline : UINT64_MAX;
+	}
+	// The pause ended after `held_ns`, at `now`. All of it counts to the window it ended in, which is
+	// the stricter of the two it could be shared by. One that ran to its deadline gets the cooldown,
+	// so the game is seen moving before another freeze.
+	Cut End(uint64_t held_ns, uint64_t now) noexcept {
+		const Cut cut = !m_running || m_cause == Cut::None || now < m_deadline ? Cut::None : m_cause;
+		Roll(now);
+		m_window_paused = SaturatingAdd(m_window_paused, held_ns);
+		m_running       = false;
+		m_deadline      = UINT64_MAX;
+		m_cause         = Cut::None;
+		if (cut != Cut::None) {
+			m_allowed_from = SaturatingAdd(now, m_limits.cooldown_ns);
+		}
+		return cut;
+	}
+
+private:
+	static constexpr uint64_t SaturatingAdd(uint64_t a, uint64_t b) noexcept {
+		return b > UINT64_MAX - a ? UINT64_MAX : a + b;
+	}
+
+	static Limits Normalize(Limits limits) noexcept {
+		if (limits.window_ns == 0) {
+			limits.budget_ns = 0; // No window to spend a budget in.
+		} else if (limits.budget_ns > limits.window_ns) {
+			limits.budget_ns = limits.window_ns;
+		}
+		return limits;
+	}
+
+	// What is left of the window's budget. With no budget, always the largest number.
+	[[nodiscard]] uint64_t Room(uint64_t now) const noexcept {
+		if (m_limits.budget_ns == 0 || m_limits.window_ns == 0) {
+			return UINT64_MAX;
+		}
+		const uint64_t paused =
+		    now >= m_window_begin && now - m_window_begin < m_limits.window_ns ? m_window_paused : 0;
+		return m_limits.budget_ns > paused ? m_limits.budget_ns - paused : 0;
+	}
+
+	void Roll(uint64_t now) noexcept {
+		if (m_limits.budget_ns == 0 || m_limits.window_ns == 0) {
+			return;
+		}
+		if (now >= m_window_begin && now - m_window_begin >= m_limits.window_ns) {
+			m_window_begin  = now;
+			m_window_paused = 0;
+		}
+	}
+
+	Limits   m_limits;
+	bool     m_running       = false;
+	Cut      m_cause         = Cut::None;
+	uint64_t m_deadline      = UINT64_MAX;
+	uint64_t m_allowed_from  = 0; // No pause before this host time.
+	uint64_t m_window_begin  = 0;
+	uint64_t m_window_paused = 0;
+};
+
 void Initialize();
 // Ends a pause and allows no other.
 void Shutdown();
@@ -312,6 +457,8 @@ struct Counts {
 	uint64_t unpaused_ns = 0;
 	uint64_t pauses      = 0; // That ended.
 	uint64_t paused_ns   = 0;
+	uint64_t cut         = 0; // Of those, the ones a limit of PauseLimit ended.
+	uint64_t deferred    = 0; // Stalls that found no room in the budget and were not begun.
 };
 [[nodiscard]] Counts TakeCounts();
 

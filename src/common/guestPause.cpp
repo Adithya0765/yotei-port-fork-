@@ -2,6 +2,7 @@
 
 #include "common/common.h"
 #include "common/emulatorConfig.h"
+#include "common/envNumber.h"
 #include "common/logging/log.h"
 #include "common/longFrames.h"
 #include "common/parallelFor.h"
@@ -35,10 +36,12 @@ struct State {
 	std::condition_variable changed;
 	CompileStall            stall;
 	AutoStall               automatic {AutoStall::Limits {}}; // In place of stall if g_automatic.
+	PauseLimit              limit;                            // How long a pause may last.
 	std::string             notes; // The compiles of the current stall.
 	std::string             reason; // Of the current pause, if g_automatic.
-	uint32_t                noted  = 0;
-	bool                    closed = false;
+	uint32_t                noted          = 0;
+	bool                    deferral_noted = false; // This stall was already counted as deferred.
+	bool                    closed         = false;
 
 	// For the counts.
 	struct Running {
@@ -81,16 +84,23 @@ void Pause() {
 }
 
 uint64_t EnvWords(const char* name, uint64_t otherwise) {
-	const char* value = std::getenv(name);
-	return value != nullptr && *value >= '0' && *value <= '9' ? std::strtoull(value, nullptr, 10)
-	                                                          : otherwise;
+	const auto value = Common::EnvWhole(name);
+	return value ? *value : otherwise;
+}
+
+// The same for a number of milliseconds, in nanoseconds. 0 means "no limit".
+uint64_t EnvMs(const char* name, uint64_t otherwise_ns) {
+	constexpr uint64_t MaxMs = UINT64_MAX / PauseLimit::MS;
+	const auto         ms    = std::min(EnvWords(name, otherwise_ns / PauseLimit::MS), MaxMs);
+	return ms * PauseLimit::MS;
 }
 
 // A compile, or the wait for one, began. With the mutex held.
 void AfterBegin(State& state) {
 	if ((Automatic() ? state.automatic.IsNew() : state.stall.IsNew()) && !IsPaused()) {
 		state.notes.clear();
-		state.noted = 0;
+		state.noted          = 0;
+		state.deferral_noted = false;
 	}
 	state.changed.notify_one();
 }
@@ -103,6 +113,33 @@ uint64_t Resume() {
 	return held_ns;
 }
 
+// The line that tells the player why the game moved on although shaders were still being built.
+std::string CutText(PauseLimit::Cut cut, const PauseLimit& limit, uint64_t running) {
+	if (cut == PauseLimit::Cut::None) {
+		return {};
+	}
+	const auto& limits = limit.GetLimits();
+	const auto  what   = running != 0 ? fmt::format("{} compiles are still running", running)
+	                                  : std::string("shaders are still being built");
+	std::string reached;
+	if (limits.max_ns != 0) {
+		reached += fmt::format("{} ms at a time", limits.max_ns / PauseLimit::MS);
+	}
+	if (limits.budget_ns != 0) {
+		if (!reached.empty()) {
+			reached += ", ";
+		}
+		reached += fmt::format("{} ms of any {} ms", limits.budget_ns / PauseLimit::MS,
+		                       limits.window_ns / PauseLimit::MS);
+	}
+	const auto next = limits.cooldown_ns != 0
+	                      ? fmt::format("the next one comes no sooner than in {} ms",
+	                                    limits.cooldown_ns / PauseLimit::MS)
+	                      : std::string("the next one may come right away");
+	return fmt::format("\n  the game goes on: the pause reached its limit ({}), {}; {}", reached, what,
+	                   next);
+}
+
 // Pauses and resumes on time. The GPU thread is inside the driver then, and the present thread can
 // be waiting for it.
 void TimingThread() {
@@ -110,10 +147,27 @@ void TimingThread() {
 	std::unique_lock lock(state.mutex);
 	while (!state.closed) {
 		const bool paused = IsPaused();
-		const auto due    = Automatic() ? state.automatic.NextChange(paused)
+		auto       due    = Automatic() ? state.automatic.NextChange(paused)
 		                                : state.stall.NextChange(paused);
-		const auto now    = Common::SteadyNs();
+		if (paused) {
+			// A burst of compiles must not hold the game for a minute; see PauseLimit.
+			due = std::min(due, state.limit.Deadline());
+		}
+		const auto now = Common::SteadyNs();
+		if (!paused && due != UINT64_MAX && now >= due && !state.limit.Allows(now)) {
+			// The compiles are still there, but the game has stood still enough lately. Their work
+			// goes on in the pool threads; the scene only loses a few draws meanwhile. Once per stall,
+			// not on every notification that arrives while it waits for room.
+			if (!state.deferral_noted) {
+				state.counts.deferred++;
+				state.deferral_noted = true;
+			}
+			due = state.limit.NextAllowed(now);
+		}
 		if (due == UINT64_MAX) {
+			if (!paused) {
+				state.deferral_noted = false;
+			}
 			state.changed.wait(lock);
 		} else if (now < due) {
 			state.changed.wait_for(lock, std::chrono::nanoseconds(due - now));
@@ -124,23 +178,28 @@ void TimingThread() {
 					compile.paused = true;
 				}
 			}
+			state.limit.Begin(now);
 			Pause();
 		} else {
-			const auto held_ns  = Resume();
-			const auto total_ns = g_ns_clock.offset.load(std::memory_order_relaxed);
-			const auto notes    = std::exchange(state.notes, {});
-			const auto noted    = std::exchange(state.noted, 0u);
-			const auto reason   = std::exchange(state.reason, {});
-			const auto wall     = std::time(nullptr);
+			const auto    held_ns   = Resume();
+			const auto    total_ns  = g_ns_clock.offset.load(std::memory_order_relaxed);
+			const auto    notes     = std::exchange(state.notes, {});
+			const auto    noted     = std::exchange(state.noted, 0u);
+			const auto    reason    = std::exchange(state.reason, {});
+			const auto    wall      = std::time(nullptr);
+			const auto cut       = state.limit.End(held_ns, now);
+			const auto left      = state.running.size(); // The lock is held.
 			state.counts.pauses++;
 			state.counts.paused_ns += held_ns;
+			state.counts.cut += cut != PauseLimit::Cut::None ? 1u : 0u;
 			lock.unlock();
-			Log::WriteToConsoleAndLog(fmt::format(
-			    "Game paused {:.2f} s for shader compilation, {:.2f} s in total, until {:%H:%M:%S}, "
-			    "{}{}{} compiles:{}\n",
-			    static_cast<double>(held_ns) / 1e9, static_cast<double>(total_ns) / 1e9,
-			    *std::localtime(&wall), reason.empty() ? "" : "because of " + reason,
-			    reason.empty() ? "" : ", ", noted, notes));
+			Log::WriteToConsoleAndLog(
+			    fmt::format("Game paused {:.2f} s for shader compilation, {:.2f} s in total, until "
+			                "{:%H:%M:%S}, {}{}{} compiles:{}{}\n",
+			                static_cast<double>(held_ns) / 1e9, static_cast<double>(total_ns) / 1e9,
+			                *std::localtime(&wall), reason.empty() ? "" : "because of " + reason,
+			                reason.empty() ? "" : ", ", noted, notes,
+			                CutText(cut, state.limit, left)));
 			lock.lock();
 		}
 	}
@@ -171,6 +230,34 @@ void Initialize() {
 		               : std::string {}));
 	}
 	if (Automatic() || Config::PauseOnCompileEnabled()) {
+		PauseLimit::Limits limits;
+		limits.max_ns      = EnvMs("KYTY_PAUSE_MAX_MS", PauseLimit::DEFAULT_MAX_NS);
+		limits.cooldown_ns = EnvMs("KYTY_PAUSE_COOLDOWN_MS", PauseLimit::DEFAULT_COOLDOWN_NS);
+		limits.budget_ns   = EnvMs("KYTY_PAUSE_BUDGET_MS", PauseLimit::DEFAULT_BUDGET_NS);
+		limits.window_ns   = EnvMs("KYTY_PAUSE_WINDOW_MS", PauseLimit::DEFAULT_WINDOW_NS);
+		GetState().limit   = PauseLimit(limits);
+		const auto& applied = GetState().limit.GetLimits();
+		std::string text    = "Shader pause limits: ";
+		if (applied.max_ns != 0) {
+			text += fmt::format("a pause lasts at most {} ms", applied.max_ns / PauseLimit::MS);
+		} else {
+			text += "a pause has no length limit";
+		}
+		if (applied.budget_ns != 0) {
+			text += fmt::format(", the game stands still at most {} ms in any {} ms",
+			                    applied.budget_ns / PauseLimit::MS, applied.window_ns / PauseLimit::MS);
+		} else {
+			text += ", the pause budget is off";
+		}
+		if (applied.cooldown_ns != 0) {
+			text += fmt::format(", and the game runs at least {} ms between two pauses that were cut short",
+			                     applied.cooldown_ns / PauseLimit::MS);
+		} else {
+			text += ", and there is no cooldown";
+		}
+		text += " (KYTY_PAUSE_MAX_MS, KYTY_PAUSE_BUDGET_MS, KYTY_PAUSE_WINDOW_MS, "
+		        "KYTY_PAUSE_COOLDOWN_MS; each 0 turns one of them off)\n";
+		Log::WriteToConsoleAndLog(text);
 		g_enabled.store(true, std::memory_order_relaxed);
 		std::thread(TimingThread).detach();
 	}

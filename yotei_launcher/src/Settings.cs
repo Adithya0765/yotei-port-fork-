@@ -24,7 +24,10 @@ public sealed class Settings : INotifyPropertyChanged
     bool frameGen = true, rayTracing = true, fullscreen = true, hdr, stretch, backup = true, minimize = true, audio3d, skipIntro = true, overlay = true, logs,
         trophyNotice = true, above, amdCpu, checkUpdates = true, suggested, leaveOutDraws = true, skipNonPausing = true,
         asyncCompute, tessellation, lastParticleCount, occlusionQueries = true, asyncEarlyLabels = true, fastImageClears = true, narrowImageStages = true, skipEmptySubmits = true, loadInPlace = true, rayTracingEarly = true, uniformDescriptors = true, vectorLoads = true, backgroundShaders = true;
-    int fps = 60, textureSkip = 1, gpu = -1, language = 1, upscaleGuard = 1, emitterLoads = 3, chunks;
+    int fps = 60, textureSkip = 1, gpu = -1, language = 1, upscaleGuard = 1, emitterLoads = 3, chunks, textureFloor;
+    int keepTexturesMb = 512, textureVramMb, warmUpThreads, pauseCooldownMs = 1000, pauseWindowMs = 10000;
+    // How long the game may stand still for shaders. For max, budget and cooldown 0 is no limit; 0 for the window turns the budget off.
+    double pauseMaxMs = 4000, pauseBudgetMs = 4000;
     double frameGenMax = 20, mouseSpeed = 1, vibration = 100, speaker = 50, trophySeconds = 6, shaderThreads = 8, waitWords = 90000, drawWords = 90000, sumWords = 270000, drawSpin = 100, protectGapPages = 64, uploadGapPages = 32;
     string[] patches = [];
     Dictionary<string, string> keys = Logic.Preset("mouse"), padKeys = Logic.Preset("pad");
@@ -90,6 +93,21 @@ public sealed class Settings : INotifyPropertyChanged
     public double SumWords { get => sumWords; set => Set(ref sumWords, Math.Round(value)); }
     public bool LeaveOutDraws { get => leaveOutDraws; set => Set(ref leaveOutDraws, value); }
     public bool SkipNonPausing { get => skipNonPausing; set => Set(ref skipNonPausing, value); }
+    /// How long the game may stand still for shaders: one pause, and all of them in one window. 0 is no limit.
+    public double PauseMaxMs { get => pauseMaxMs; set => Set(ref pauseMaxMs, Math.Round(value)); }
+    public double PauseBudgetMs { get => pauseBudgetMs; set => Set(ref pauseBudgetMs, Math.Round(value)); }
+    /// The least the game runs between two pauses that were cut short. 0 is no cooldown.
+    public int PauseCooldownMs { get => pauseCooldownMs; set => Set(ref pauseCooldownMs, value); }
+    /// The window the pause budget is spent in. 0 turns the budget off.
+    public int PauseWindowMs { get => pauseWindowMs; set => Set(ref pauseWindowMs, value); }
+    /// A texture must be at least this wide or tall for its finest level to be left out. 0 is the emulator's 2048; lower values (512 to 2048) save memory on more textures and cost more of them their sharpness.
+    public int TextureFloor { get => textureFloor; set => Set(ref textureFloor, value); }
+    /// How much of the card block-compressed textures may take before they go to system memory. 0 is automatic.
+    public int TextureVramMb { get => textureVramMb; set => Set(ref textureVramMb, value); }
+    /// Idle textures that stay prepared for reuse, in MB. 0 frees them by age alone.
+    public int KeepTexturesMb { get => keepTexturesMb; set => Set(ref keepTexturesMb, value); }
+    /// Threads that fill the shader cache before the game starts. 0 uses all of the processor.
+    public int WarmUpThreads { get => warmUpThreads; set => Set(ref warmUpThreads, value); }
 
     // Advanced: the start values are the emulator's own, see docs/config.md. Names here are also in Advanced.
     public bool AsyncCompute { get => asyncCompute; set => Set(ref asyncCompute, value); }
@@ -133,9 +151,11 @@ public sealed class Settings : INotifyPropertyChanged
         ["frameGenMax"] = (1, 100), ["textureSkip"] = (0, 4), ["mouseSpeed"] = (0.1, 5), ["vibration"] = (0, 100), ["speaker"] = (0, 100),
         ["shaderThreads"] = (1, 64), ["trophySeconds"] = (5, 10), ["language"] = (0, 30), ["gpu"] = (-1, 16),
         ["waitWords"] = (0, 1000000), ["drawWords"] = (0, 1000000), ["sumWords"] = (0, 1000000),
+        ["pauseMaxMs"] = (0, 60000), ["pauseBudgetMs"] = (0, 60000), ["pauseCooldownMs"] = (0, 60000), ["pauseWindowMs"] = (0, 60000),
+        ["textureFloor"] = (0, 8192), ["textureVramMb"] = (0, 1048576), ["keepTexturesMb"] = (0, 1048576), ["warmUpThreads"] = (0, 64),
         ["upscaleGuard"] = (0, 2), ["emitterLoads"] = (0, 3), ["drawSpin"] = (0, 1000), ["protectGapPages"] = (0, 1024), ["uploadGapPages"] = (0, 256), ["chunks"] = (0, 2),
     };
-    static readonly string[] Whole = ["textureSkip", "language", "gpu", "upscaleGuard", "emitterLoads", "chunks"];
+    static readonly string[] Whole = ["textureSkip", "language", "gpu", "upscaleGuard", "emitterLoads", "chunks", "textureFloor", "textureVramMb", "keepTexturesMb", "warmUpThreads", "pauseCooldownMs", "pauseWindowMs"];
 
     /// A damaged or older settings file must never stop the launcher: bad values fall back one by one.
     public static Settings Parse(string text) => Config.Parse(text) is { } saved ? Parse(saved) : new Settings();
@@ -167,6 +187,7 @@ public sealed class Settings : INotifyPropertyChanged
                 else if (Ranges.TryGetValue(key, out var range))
                 {
                     number = Math.Clamp(number, range.Low, range.High);
+                    if (key == "textureFloor" && number is > 0 and < 512) number = 0;
                     if (Whole.Contains(key)) merged[key] = (int)number; else merged[key] = number;
                 }
             }

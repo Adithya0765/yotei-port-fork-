@@ -4,6 +4,7 @@
 #include "common/assert.h"
 #include "common/debugCounters.h"
 #include "common/emulatorConfig.h"
+#include "common/envNumber.h"
 #include "common/logging/log.h"
 #include "common/longFrames.h"
 #include "common/profiler.h"
@@ -11,6 +12,7 @@
 #include "graphics/guest_gpu/tile.h"
 #include "graphics/host_gpu/graphicContext.h"
 #include "graphics/host_gpu/renderer/cache/bufferCache.h"
+#include "graphics/host_gpu/renderer/cache/gcBudget.h"
 #include "graphics/host_gpu/renderer/perfDiag.h"
 #include "graphics/host_gpu/renderer/chunkTrace.h"
 #include "graphics/host_gpu/renderer/commandScheduler.h"
@@ -181,8 +183,9 @@ TextureCache::TextureCache(GraphicContext& graphics, CommandScheduler& scheduler
       m_readback_tiled_images(Config::ReadbackTiledImagesEnabled()),
       m_readback_storage_images(Config::ReadbackStorageImagesEnabled()) {
 	// KYTY_KEEP_TEXTURES_MB=0 frees idle textures by age as before.
-	if (const auto* limit = std::getenv("KYTY_KEEP_TEXTURES_MB"); limit != nullptr) {
-		m_max_kept_bytes = std::strtoull(limit, nullptr, 10) << 20u;
+	if (const auto limit = Common::EnvWhole("KYTY_KEEP_TEXTURES_MB")) {
+		constexpr uint64_t MaxMb = uint64_t {1} << 20; // A terabyte; keeps the shift in range.
+		m_max_kept_bytes        = std::min(*limit, MaxMb) << 20u;
 	}
 	if (m_graphics.CanReportMemoryUsage()) {
 		ConfigureGarbageCollectionBudget(m_graphics.GetTotalMemoryBudget());
@@ -190,19 +193,25 @@ TextureCache::TextureCache(GraphicContext& graphics, CommandScheduler& scheduler
 }
 
 void TextureCache::ConfigureGarbageCollectionBudget(uint64_t available_budget) {
-	constexpr int64_t GiB = 1024ll * 1024 * 1024;
-	const auto budget = static_cast<int64_t>(std::min<uint64_t>(available_budget, INT64_MAX));
-	const auto threshold = std::min<int64_t>(budget, 8 * GiB);
-	m_pressure_gc_memory = static_cast<uint64_t>(
-	    std::max<int64_t>(std::min(budget - 6 * threshold / 10, budget - GiB), GiB + GiB / 2));
-	m_critical_gc_memory = static_cast<uint64_t>(
-	    std::max<int64_t>(std::min(budget - 2 * threshold / 10, budget - GiB / 2), 3 * GiB));
-	m_full_gc_memory =
-	    std::max(static_cast<uint64_t>(budget), m_critical_gc_memory + static_cast<uint64_t>(GiB / 2));
+	const auto thresholds = TextureGcThresholds(available_budget);
+	m_pressure_gc_memory  = thresholds.pressure;
+	m_critical_gc_memory  = thresholds.critical;
+	m_full_gc_memory      = thresholds.full;
+	Log::WriteToConsoleAndLog(fmt::format(
+	    "Texture collector: idle images leave from {:.1f} MB of the {:.1f} MB the card grants, more of them "
+	    "from {:.1f} MB, and what only the card holds from {:.1f} MB (KYTY_KEEP_TEXTURES_MB, "
+	    "KYTY_TEXTURE_VRAM_MB)\n",
+	    static_cast<double>(thresholds.pressure) / (1024.0 * 1024.0),
+	    static_cast<double>(available_budget) / (1024.0 * 1024.0),
+	    static_cast<double>(thresholds.critical) / (1024.0 * 1024.0),
+	    static_cast<double>(thresholds.full) / (1024.0 * 1024.0)));
 	// Keep reusable images resident until memory is actually under pressure.
 	m_trigger_gc_memory = m_pressure_gc_memory;
 	if (const auto* legacy = std::getenv("KYTY_TEXTURE_CACHE_EARLY_GC");
 	    legacy != nullptr && std::strcmp(legacy, "1") == 0) {
+		constexpr int64_t GiB    = 1024ll * 1024 * 1024;
+		const auto        budget = static_cast<int64_t>(std::min<uint64_t>(available_budget, INT64_MAX));
+		const auto        threshold = std::min<int64_t>(budget, 8 * GiB);
 		m_trigger_gc_memory =
 		    static_cast<uint64_t>(std::max<int64_t>((budget - threshold) / 2, 0));
 	}
@@ -3453,13 +3462,15 @@ void TextureCache::DumpDiagStats(FILE* out, double seconds) {
 	});
 	std::fprintf(
 	    out,
-	    "  TEXTURE_CACHE: total=%llu (%.1f MB) reg=%llu (%.1f MB) heap_pinned=%llu (%.1f MB) gpu_mod=%llu (%.1f MB) | gc_used=%.1f MB trig=%.1f MB crit=%.1f MB tick=%llu\n",
+	    "  TEXTURE_CACHE: total=%llu (%.1f MB) reg=%llu (%.1f MB) heap_pinned=%llu (%.1f MB) gpu_mod=%llu (%.1f "
+	    "MB) | gc_used=%.1f MB trig=%.1f MB crit=%.1f MB full=%.1f MB tick=%llu\n",
 	    static_cast<unsigned long long>(total_imgs), total_bytes / (1024.0 * 1024.0),
 	    static_cast<unsigned long long>(reg_imgs), reg_bytes / (1024.0 * 1024.0),
 	    static_cast<unsigned long long>(pinned_imgs), pinned_bytes / (1024.0 * 1024.0),
 	    static_cast<unsigned long long>(gpumod_imgs), gpumod_bytes / (1024.0 * 1024.0),
 	    m_total_used_memory / (1024.0 * 1024.0), m_trigger_gc_memory / (1024.0 * 1024.0),
-	    m_critical_gc_memory / (1024.0 * 1024.0), static_cast<unsigned long long>(m_gc_tick));
+	    m_critical_gc_memory / (1024.0 * 1024.0), m_full_gc_memory / (1024.0 * 1024.0),
+	    static_cast<unsigned long long>(m_gc_tick));
 
 	// Why the collector keeps images no frame used for its 80-tick age.
 	struct Kept {
@@ -3622,12 +3633,26 @@ void TextureCache::RunGarbageCollector() {
 	// From the critical amount to the whole budget, images leave ever sooner and in greater numbers. A
 	// step to 20 frames at the critical amount freed 40 images a frame, of which the game made 2 of 3 again
 	// about 40 frames later, so the usage stayed where it was.
-	const uint64_t room = m_full_gc_memory - m_critical_gc_memory;
-	const uint64_t over = m_total_used_memory > m_critical_gc_memory
+	const uint64_t room = m_full_gc_memory > m_critical_gc_memory
+	                          ? m_full_gc_memory - m_critical_gc_memory
+	                          : 0;
+	const uint64_t over = room != 0 && m_total_used_memory > m_critical_gc_memory
 	                          ? std::min(m_total_used_memory - m_critical_gc_memory, room)
 	                          : 0;
-	const uint64_t age  = std::min<uint64_t>(pressured ? 80 - 60 * over / room : 16, tick);
-	size_t         deletions = pressured ? 20 + 40 * over / room : 10;
+	uint64_t       age       = 16;
+	size_t         deletions = 10;
+	if (pressured) {
+		if (room == 0) {
+			// No span to interpolate over: at or above critical a card is at the aggressive end.
+			const bool full = m_card_full || m_total_used_memory >= m_critical_gc_memory;
+			age             = full ? 20 : 80;
+			deletions       = full ? 60 : 20;
+		} else {
+			age       = 80 - 60 * over / room;
+			deletions = 20 + 40 * over / room;
+		}
+	}
+	age = std::min<uint64_t>(age, tick);
 	uint64_t       downloaded = 0, freed = 0;
 	// 80 frames are 10 s at 8 FPS, so a full card held the textures of two scenes. Those the
 	// guest still has in memory go after 3 s there; everything else keeps its age.

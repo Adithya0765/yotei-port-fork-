@@ -4,6 +4,7 @@
 #include "common/compileLimit.h"
 #include "common/debugCounters.h"
 #include "common/emulatorConfig.h"
+#include "common/envNumber.h"
 #include "common/file.h"
 #include "common/guestPause.h"
 #include "common/logging/log.h"
@@ -100,18 +101,15 @@ bool ShaderProgressEnabled() noexcept {
 
 // Temporary, for measuring: 1 reads tables ahead on a helper thread, 2 also checks what it finds.
 int ReadAheadMode() noexcept {
-	const char* env = std::getenv("KYTY_READ_AHEAD");
-	return env != nullptr ? std::atoi(env) : 0;
+	const auto mode = Common::EnvWhole("KYTY_READ_AHEAD");
+	return mode && *mode <= 2 ? static_cast<int>(*mode) : 0;
 }
 
 uint32_t AsyncShaderPoolSize() noexcept {
 	const uint32_t hw = std::thread::hardware_concurrency();
 	const uint32_t default_threads = hw > 2u ? hw - 1u : 2u;
-	if (const char* env = std::getenv("KYTY_SHADER_THREADS"); env != nullptr && env[0] != '\0') {
-		const long parsed = std::strtol(env, nullptr, 10);
-		if (parsed > 0) {
-			return static_cast<uint32_t>(parsed);
-		}
+	if (const auto parsed = Common::EnvWhole("KYTY_SHADER_THREADS"); parsed && *parsed > 0) {
+		return static_cast<uint32_t>(std::min(*parsed, Common::MaxWorkerThreads));
 	}
 	return default_threads;
 }
@@ -1422,17 +1420,18 @@ void PipelineCache::InitializeDriverCache() {
 	// Files end at 4 GiB, and what a session adds has to fit in as well, or it could never be saved.
 	// The most that one added so far is 370 MB, for 8,141 shaders of Ghost of Yotei built anew.
 	constexpr size_t         DefaultCompactBytes = (size_t {4} << 30u) - (size_t {512} << 20u);
-	const size_t             compact_bytes       = [] {
-		const char* env = std::getenv("KYTY_DRIVER_CACHE_COMPACT_MB");
-		if (env != nullptr && *env >= '0' && *env <= '9') {
-			const auto mb = std::strtoull(env, nullptr, 10);
-			return mb == 0 ? size_t {0} : static_cast<size_t>(mb) << 20u;
+	const auto               compact_mb          = Common::EnvWhole("KYTY_DRIVER_CACHE_COMPACT_MB");
+	const size_t             compact_bytes       = [&] {
+		if (!compact_mb) {
+			return DefaultCompactBytes;
 		}
-		return DefaultCompactBytes;
+		constexpr uint64_t MaxMb = uint64_t {1} << 20;
+		const auto         mb    = std::min(*compact_mb, MaxMb);
+		return mb == 0 ? size_t {0} : static_cast<size_t>(mb) << 20u;
 	}();
 	m_driver_cache_limit = compact_bytes != 0 ? compact_bytes : DefaultCompactBytes;
 	const auto has_leftovers = [&](uint64_t size) {
-		if (std::getenv("KYTY_DRIVER_CACHE_COMPACT_MB") != nullptr) return false; // Decides alone.
+		if (compact_mb) return false; // Decides alone.
 		uint64_t compact = 0;
 		std::ifstream(CompactSizePath(m_driver_cache_path)) >> compact;
 		// WindowContext::KeepDriverDiskCache

@@ -1,8 +1,13 @@
+#include "common/envNumber.h"
 #include "common/guestPause.h"
+#include "graphics/host_gpu/renderer/cache/gcBudget.h"
 #include "graphics/host_gpu/renderer/leaveOut.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <tuple>
+#include <utility>
 #include <gtest/gtest.h>
 #include <thread>
 
@@ -11,6 +16,7 @@ namespace {
 using Common::GuestPause::AutoStall;
 using Common::GuestPause::CompileStall;
 using Common::GuestPause::GuestClock;
+using Common::GuestPause::PauseLimit;
 
 constexpr uint64_t MS = 1'000'000;
 
@@ -194,6 +200,211 @@ TEST(AutoPause, SmallOnesInARowPauseInTheEnd) {
 		stall.End(id, now);
 	}
 	EXPECT_EQ(stall.Reason(), "small compiles one after the other");
+}
+
+TEST(PauseLimit, ALongPauseEndsAtItsLimitAndRests) {
+	PauseLimit limit {{.max_ns = 4000 * MS, .cooldown_ns = 1000 * MS, .budget_ns = 4000 * MS,
+	                   .window_ns = 10'000 * MS}};
+	EXPECT_TRUE(limit.Allows(1000 * MS));
+	limit.Begin(1000 * MS);
+	// The 4 s of one burst and the 4 s of the window are the same span here.
+	EXPECT_EQ(limit.Deadline(), 5000 * MS);
+	EXPECT_FALSE(limit.Allows(2000 * MS)); // one at a time
+	EXPECT_EQ(limit.End(4000 * MS, 5000 * MS), PauseLimit::Cut::Max);
+	EXPECT_FALSE(limit.Allows(5500 * MS)); // the cooldown, and the window has nothing left
+	EXPECT_EQ(limit.NextAllowed(5500 * MS), 10'000 * MS);
+	// The window rolls over and the whole budget is free again.
+	EXPECT_TRUE(limit.Allows(10'000 * MS));
+	limit.Begin(10'000 * MS);
+	EXPECT_EQ(limit.Deadline(), 14'000 * MS);
+	EXPECT_EQ(limit.End(2000 * MS, 12'000 * MS), PauseLimit::Cut::None);
+	EXPECT_TRUE(limit.Allows(12'500 * MS)); // a pause that ended by itself costs no cooldown
+	limit.Begin(12'500 * MS);
+	EXPECT_EQ(limit.Deadline(), 14'500 * MS); // only 2 s of the budget are left
+	EXPECT_EQ(limit.End(2000 * MS, 14'500 * MS), PauseLimit::Cut::Budget);
+	EXPECT_FALSE(limit.Allows(15'000 * MS));
+	EXPECT_EQ(limit.NextAllowed(15'000 * MS), 20'000 * MS);
+}
+
+TEST(PauseLimit, TheBudgetEndsAPauseBeforeTheLimitDoes) {
+	PauseLimit limit {{.max_ns = 2000 * MS, .cooldown_ns = 500 * MS, .budget_ns = 3000 * MS,
+	                   .window_ns = 10'000 * MS}};
+	limit.Begin(0);
+	EXPECT_EQ(limit.Deadline(), 2000 * MS);
+	EXPECT_EQ(limit.End(2000 * MS, 2000 * MS), PauseLimit::Cut::Max);
+	EXPECT_FALSE(limit.Allows(2400 * MS));
+	EXPECT_TRUE(limit.Allows(2500 * MS));
+	limit.Begin(2500 * MS);
+	EXPECT_EQ(limit.Deadline(), 3500 * MS);
+	EXPECT_EQ(limit.End(1000 * MS, 3500 * MS), PauseLimit::Cut::Budget);
+	EXPECT_FALSE(limit.Allows(4000 * MS));
+	EXPECT_EQ(limit.NextAllowed(4000 * MS), 10'000 * MS);
+}
+
+TEST(PauseLimit, NoLimitHoldsAsBefore) {
+	PauseLimit limit {{.max_ns = 0, .cooldown_ns = 0, .budget_ns = 0, .window_ns = 1000 * MS}};
+	for (uint64_t now = 0; now < 100; now++) {
+		EXPECT_TRUE(limit.Allows(now));
+		limit.Begin(now);
+		EXPECT_EQ(limit.Deadline(), UINT64_MAX);
+		EXPECT_EQ(limit.End(10 * MS, now + 10 * MS), PauseLimit::Cut::None);
+		EXPECT_TRUE(limit.Allows(now + 10 * MS));
+	}
+}
+
+TEST(PauseLimit, AZeroWindowTurnsTheBudgetOff) {
+	PauseLimit limit {{.max_ns = 2000 * MS, .cooldown_ns = 0, .budget_ns = 1500 * MS,
+	                   .window_ns = 0}};
+	EXPECT_EQ(limit.GetLimits().budget_ns, 0u);
+	EXPECT_EQ(limit.GetLimits().window_ns, 0u);
+	limit.Begin(1000 * MS);
+	EXPECT_EQ(limit.Deadline(), 3000 * MS);
+	EXPECT_EQ(limit.End(2000 * MS, 3000 * MS), PauseLimit::Cut::Max);
+	// No cooldown either: the next pause may begin at once even though the budget would be empty.
+	EXPECT_TRUE(limit.Allows(3000 * MS));
+	limit.Begin(3000 * MS);
+	EXPECT_EQ(limit.Deadline(), 5000 * MS);
+	EXPECT_EQ(limit.End(2000 * MS, 5000 * MS), PauseLimit::Cut::Max);
+}
+
+TEST(PauseLimit, OnlyTheBudgetCanEndAPause) {
+	PauseLimit limit {{.max_ns = 0, .cooldown_ns = 500 * MS, .budget_ns = 1000 * MS,
+	                   .window_ns = 10'000 * MS}};
+	limit.Begin(0);
+	EXPECT_EQ(limit.Deadline(), 1000 * MS);
+	EXPECT_EQ(limit.End(1000 * MS, 1000 * MS), PauseLimit::Cut::Budget);
+	EXPECT_FALSE(limit.Allows(1200 * MS));
+	// The cooldown is over by 1500 ms, but the budget for the window is still used up.
+	EXPECT_FALSE(limit.Allows(1500 * MS));
+	EXPECT_EQ(limit.NextAllowed(1500 * MS), 10'000 * MS);
+}
+
+TEST(PauseLimit, DeadlinesAndCooldownsSaturate) {
+	// Values near the end of the clock must not wrap around into an early cutoff or a bad wait.
+	PauseLimit limit {{.max_ns = 1000 * MS, .cooldown_ns = 1000 * MS, .budget_ns = 1000 * MS,
+	                   .window_ns = 1000 * MS}};
+	const uint64_t start = UINT64_MAX - 500 * MS;
+	limit.Begin(start);
+	EXPECT_EQ(limit.Deadline(), UINT64_MAX);
+	EXPECT_EQ(limit.End(1000 * MS, UINT64_MAX), PauseLimit::Cut::Max);
+	EXPECT_EQ(limit.NextAllowed(UINT64_MAX), UINT64_MAX);
+	const auto room_limit = PauseLimit {{.max_ns = 0, .cooldown_ns = 0, .budget_ns = 1000 * MS,
+	                                     .window_ns = 10'000 * MS}};
+	room_limit.Begin(start);
+	EXPECT_EQ(room_limit.Deadline(), UINT64_MAX);
+	EXPECT_EQ(room_limit.End(1000 * MS, UINT64_MAX), PauseLimit::Cut::Budget);
+}
+
+TEST(PauseLimit, ThereIsAlwaysAMomentToAskAgain) {
+	// The timing thread waits until NextAllowed; a limit that says "not now" must say when.
+	PauseLimit limit {{.max_ns = 3000 * MS, .cooldown_ns = 700 * MS, .budget_ns = 2500 * MS,
+	                   .window_ns = 9000 * MS}};
+	uint64_t now = 0;
+	for (int round = 0; round < 500 && now < 100'000 * MS; round++) {
+		if (!limit.Allows(now)) {
+			const auto next = limit.NextAllowed(now);
+			EXPECT_GT(next, now) << round;
+			now = next;
+			continue;
+		}
+		limit.Begin(now);
+		const auto held   = (round % 5) * 1200 * MS;
+		const auto deadline = limit.Deadline();
+		const auto end    = std::min(now + held, deadline);
+		const auto cut    = limit.End(end - now, end);
+		EXPECT_EQ(cut == PauseLimit::Cut::None, end < deadline) << round;
+		now = end + 100 * MS;
+	}
+}
+
+TEST(EnvNumber, OnlyWholeDecimalNumbersCount) {
+	using Common::ParseWhole;
+	EXPECT_EQ(ParseWhole("0"), 0u);
+	EXPECT_EQ(ParseWhole("512"), 512u);
+	EXPECT_EQ(ParseWhole("001024"), 1024u);
+	EXPECT_EQ(ParseWhole("18446744073709551615"), UINT64_MAX);
+	EXPECT_FALSE(ParseWhole("").has_value());
+	EXPECT_FALSE(ParseWhole(" ").has_value());
+	EXPECT_FALSE(ParseWhole(" 512").has_value());
+	EXPECT_FALSE(ParseWhole("512 ").has_value());
+	EXPECT_FALSE(ParseWhole("-1").has_value());
+	EXPECT_FALSE(ParseWhole("+1").has_value());
+	EXPECT_FALSE(ParseWhole("1024abc").has_value());
+	EXPECT_FALSE(ParseWhole("1.5").has_value());
+	EXPECT_FALSE(ParseWhole("0x400").has_value());
+	EXPECT_FALSE(ParseWhole("18446744073709551616").has_value()); // UINT64_MAX + 1
+	EXPECT_FALSE(ParseWhole("999999999999999999999999").has_value());
+}
+
+TEST(GcBudget, SmallCardsReachTheirThresholds) {
+	using Libs::Graphics::BufferGcThresholds;
+	using Libs::Graphics::TextureGcThresholds;
+	constexpr uint64_t GiB = 1024ull * 1024 * 1024;
+	// What the collector did before, in full.
+	const auto before = [](uint64_t b) {
+		const uint64_t half  = GiB / 2;
+		const uint64_t thr   = std::min(b, 8 * GiB);
+		const uint64_t press = std::max(std::min(b - 6 * thr / 10, b - GiB), GiB + half);
+		const uint64_t crit  = std::max(std::min(b - 2 * thr / 10, b - half), 3 * GiB);
+		return std::tuple {press, crit, std::max(b, crit + half)};
+	};
+	const auto before_buffer = [](uint64_t b) {
+		const uint64_t half  = GiB / 2;
+		const uint64_t thr   = std::min(b, 8 * GiB);
+		const uint64_t press = std::max(std::min(b - 6 * thr / 10, b - GiB), GiB);
+		const uint64_t crit  = std::max(std::min(b - 2 * thr / 10, b - half), 2 * GiB);
+		return std::pair {press, crit};
+	};
+	// At 4 GiB and above every number is what it always was.
+	for (const uint64_t b: {4 * GiB, 7 * GiB, 8 * GiB, 16 * GiB, 24 * GiB, 64 * GiB}) {
+		const auto now  = TextureGcThresholds(b);
+		const auto old  = before(b);
+		const auto buf  = BufferGcThresholds(b);
+		const auto oldb = before_buffer(b);
+		EXPECT_EQ(now.pressure, std::get<0>(old)) << b / GiB;
+		EXPECT_EQ(now.critical, std::get<1>(old)) << b / GiB;
+		EXPECT_EQ(now.full, std::get<2>(old)) << b / GiB;
+		EXPECT_EQ(buf.pressure, oldb.first) << b / GiB;
+		EXPECT_EQ(buf.critical, oldb.second) << b / GiB;
+		EXPECT_LE(now.pressure, now.critical) << b / GiB;
+		EXPECT_LE(now.critical, now.full) << b / GiB;
+	}
+	// A 4 GB card grants about 3.5 GiB: 40 % and 80 % of that leave room before the driver has to
+	// take memory back, instead of sitting at the old 1.5 GiB and 3 GiB floors.
+	const uint64_t budget = 7 * GiB / 2;
+	const auto     small  = TextureGcThresholds(budget);
+	EXPECT_NEAR(static_cast<double>(small.pressure), 0.4 * static_cast<double>(budget), 1.0);
+	EXPECT_NEAR(static_cast<double>(small.critical), 0.8 * static_cast<double>(budget), 1.0);
+	EXPECT_EQ(small.full, budget);
+	const auto old = before(budget);
+	EXPECT_LT(small.pressure, std::get<0>(old));
+	EXPECT_LT(small.critical, std::get<1>(old));
+	// At 3.5 GiB the buffer collector's old 1 GiB and 2 GiB floors were already below 40 % and
+	// 80 %, so it has the same thresholds; it only changes on smaller budgets where they bound.
+	const auto old_buffer = before_buffer(budget);
+	const auto buf        = BufferGcThresholds(budget);
+	EXPECT_EQ(buf.pressure, old_buffer.first);
+	EXPECT_EQ(buf.critical, old_buffer.second);
+	const auto tiny_buffer = BufferGcThresholds(GiB * 2);
+	EXPECT_LT(tiny_buffer.pressure, before_buffer(GiB * 2).first);
+	EXPECT_LT(tiny_buffer.critical, before_buffer(GiB * 2).second);
+	// The same proportions hold at the 3.25 GiB budget of some 4 GB cards, and the old 3 GiB floor
+	// would even have put the collector's full point above the budget.
+	const auto smaller = TextureGcThresholds(13 * GiB / 4);
+	EXPECT_LE(smaller.pressure, smaller.critical);
+	EXPECT_LE(smaller.critical, smaller.full);
+	EXPECT_EQ(smaller.full, 13 * GiB / 4);
+	EXPECT_LT(smaller.full, std::get<2>(before(13 * GiB / 4)));
+	// Nothing odd without a budget at all, or with a very small one.
+	const auto none = TextureGcThresholds(0);
+	EXPECT_EQ(none.pressure, 0u);
+	EXPECT_EQ(none.critical, 0u);
+	EXPECT_EQ(none.full, 0u);
+	EXPECT_EQ(BufferGcThresholds(0).critical, 0u);
+	const auto tiny = TextureGcThresholds(GiB / 2);
+	EXPECT_LE(tiny.pressure, tiny.critical);
+	EXPECT_LE(tiny.critical, tiny.full);
+	EXPECT_LE(tiny.full, GiB / 2);
 }
 
 TEST(LeaveOut, HistoryKnowsTargetsOfEveryFrame) {

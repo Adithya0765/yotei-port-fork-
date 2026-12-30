@@ -1334,7 +1334,7 @@ void WindowContext::CreateVulkan() {
 	LibKernel::Memory::InstallGpuResources(render_context.get());
 	presenter = std::make_unique<Presenter>(*this);
 	if (!shader_store.empty() || !shader_list.empty()) {
-		const auto threads = static_cast<uint32_t>(Common::ParallelThreads());
+		const auto threads = static_cast<uint32_t>(Common::WarmUpThreads());
 		SetShaderWarmUpActive(true, threads);
 		std::atomic_bool warmup_done {false};
 		std::jthread     warmup_thread([&](std::stop_token stop) {

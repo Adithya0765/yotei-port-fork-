@@ -5,7 +5,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <Nullable>enable</Nullable>
-    <LangVersion>latest</LangVersion>
+    <!-- As in the launcher's own file: the framework chooses the language, not the newest compiler on the box. -->
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>

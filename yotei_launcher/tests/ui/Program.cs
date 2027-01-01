@@ -4,6 +4,8 @@
 // updates [real|shots <folder>]         new versions and downloads, see UpdatesTests.cs
 // shots <folder> <page>[@WxH][+flag]... pictures of pages, without a window on the screen. Flags: lang=zh-Hans (or another) pad amd nvidia intel (pretends such a card) loader fsr (AMD's files without and with the upscaler) dlss game (one that is ready to play) fresh empty (no emulator either) old (an emulator without a version) patches (three, one chosen, one that does not fit) running failed other newer (game version 2.002) advanced (System unfolded, to=<row>) gpu (GPU backend unfolded, to=<row>) offer (the dialog for a new version)
 //                                       Reads the folders in the player's own settings, writes only into a temporary folder.
+//                                       Run the built Tests.exe rather than `dotnet run` (see Self): all but controls place a copy of
+//                                       this program where an emulator should be, and the update part starts another copy of itself.
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
@@ -45,6 +47,7 @@ static class Tests
         if (Directory.Exists(root)) Directory.Delete(root, true);
         Directory.CreateDirectory(root);
         Environment.SetEnvironmentVariable("YOTEI_LAUNCHER_DATA", root);
+        if (args.FirstOrDefault() != "controls") Self();
         if (args is [] or ["logic"]) { LogicTests.Run(); return 0; }
         AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
         Motion.On = false;
@@ -55,6 +58,17 @@ static class Tests
         if (args[0] == "controls") return ControlsTests.Run(args.ElementAtOrDefault(1) ?? "");
         ClickTests.Run();
         return 0;
+    }
+
+    // Several checks use this program as the emulator: Files copies it into versions/0.9.0 and reads its version
+    // back, Open copies it as kyty_emulator.exe, and the interrupted update starts a second one with arguments.
+    // Under `dotnet run` the process is the dotnet host, so the version seen is the runtime's and the second
+    // start runs the command line instead of a part. Build first, then run the program itself.
+    static void Self()
+    {
+        var exe = Environment.ProcessPath ?? "";
+        if (Path.GetFileName(exe).Equals("Tests.exe", StringComparison.OrdinalIgnoreCase)) return;
+        throw new Exception($"run the built Tests.exe, this was {exe} (see tests/all.sh)");
     }
 
     // Capture the same live interaction with and without Windows animation effects.

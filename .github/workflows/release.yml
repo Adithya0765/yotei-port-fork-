@@ -42,6 +42,16 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      # The emulator's own build never looks at the launcher: a broken C# file used to wait until the packaging
+      # step, where a long build has already run. Here it is built and its checks are run, before any of that.
+      - name: Test the launcher
+        shell: bash
+        run: |
+          dotnet build yotei_launcher/tests/ui/Tests.csproj -c Release -v q --nologo -nodeReuse:false || exit 1
+          for part in logic clicks controls updates; do
+            dotnet run -c Release --no-build --project yotei_launcher/tests/ui -- "$part" || exit 1
+          done
+
       - name: Install glslang
         shell: pwsh
         run: |

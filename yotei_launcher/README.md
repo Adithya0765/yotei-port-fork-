@@ -59,7 +59,10 @@ A catalog is `src/Localization/<locale>.json`, flat like those in `assets/locali
 - `logic` checks the ids and values of every catalog, `clicks` goes through all pages in every language. Pictures of a page: `shots <folder> play+lang=zh-Hans`.
 
 ## Build and test
-C# with Avalonia 11.3, .NET SDK 8 or newer. The native build also needs the C++ tools of Visual Studio.
+C# with Avalonia 11.3, .NET SDK 8 or newer. The native build also needs the C++ tools of Visual Studio. The
+language version comes from the target framework and not from `LangVersion latest`, so that the newest SDK on a
+machine cannot change what the same source means: C# 14 binds `array.Reverse()` to the span overload, which
+reverses in place and returns nothing, where the build has always wanted `Enumerable.Reverse`.
 
 With the emulator's CMake: the target `yotei_launcher` puts the launcher next to `kyty_emulator.exe`, `run_yotei_launcher` builds both and starts it. By hand:
 
@@ -71,6 +74,6 @@ With the emulator's CMake: the target `yotei_launcher` puts the launcher next to
     dotnet run --project tests/ui -- updates                new versions and downloads
     dotnet run --project tests/ui -- shots <folder> play picture controls+pad play@1040x680
 
-The launcher takes its version from the top `CMakeLists.txt`. `tests/build.sh` and `tests/publish.sh` build with the output outside this folder. `tests/real/run.py` starts the finished program with two stand-in emulators, with and without a version, and measures memory. `YOTEI_LAUNCHER_DATA` sets another folder than the program's own, for tests.
+`logic`, `clicks`, `controls` and `updates` are what the release workflow runs before it builds the emulator, so a break in this C# is said there rather than in the packaging. The launcher takes its version from the top `CMakeLists.txt`. `tests/build.sh` and `tests/publish.sh` build with the output outside this folder. `tests/real/run.py` starts the finished program with two stand-in emulators, with and without a version, and measures memory. `YOTEI_LAUNCHER_DATA` sets another folder than the program's own, for tests.
 
 The size and detail patch values come from github.com/Erlou93/KytyPS5-Yotei (GPL-2.0, author Erlou). Fonts: Dela Gothic One and Zen Kaku Gothic New (SIL Open Font License), reduced to Latin letters.

@@ -4,7 +4,9 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Nullable>enable</Nullable>
-    <LangVersion>latest</LangVersion>
+    <!-- The language comes from the target framework, and not from the newest compiler on the machine: "latest"
+         made a net8 build mean C# 14 whenever a newer SDK answered, and C# 14 binds array.Reverse() to the span
+         one, which turns the array over and gives back nothing. -->
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- No space: Avalonia does not find the resources of such an assembly in a native build. -->

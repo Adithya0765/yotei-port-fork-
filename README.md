@@ -173,6 +173,12 @@ card can be told from here.
   draws are left out instead; there is no limit on *how long* one hold may last, so a new area can stand
   still for as long as the driver takes. The first visit to an area is the slow one; the shader cache
   under `_PipelineCache` makes the second quick.
+- To tell a frame that is busy from a frame that is waiting, put `"gpuProfileGroups": true` under
+  `gpuBackend` in `config.json`, or give `--gpu-profile-groups` on the command line. The launcher writes
+  `KYTY_GPU_PROFILE=0` into the game's environment, so from the launcher the settings file is the only
+  way to reach it. The log then has `GPU_BUSY` and `GPU_SPLIT` lines with the shaders that took the most
+  time, and `KYTY_GUEST_MARKERS=1` names the groups after the passes of the game itself. A whole log
+  reads as one line per page with `python3 tools/logreport.py _kyty.txt`.
 
 ### Known problems
 

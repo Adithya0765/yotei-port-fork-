@@ -106,6 +106,7 @@ static void PrintUsage() {
 	::printf("  --no-gpu-submit-between-passes       Do not submit recorded work at a change of render pass when\n"
 	         "                                       the card is about to run dry.\n");
 	::printf("  --gpu-fault-window-kb <0-256>        Read back around a page fault. 0: off. Default: 64.\n");
+	::printf("  --gpu-tessellation-cap <0-64>        Tessellation levels stop here. 0: the game's own.\n");
 	::printf("  --no-gpu-profile-groups              Do not time the passes on the card.\n");
 	::printf("  --gpu-debug-labels                   Name the passes for debugging tools.\n");
 	::printf("  --gpu-cpu-sample-stride <num>        Time 1 in <num> draws and dispatches on the\n"
@@ -406,6 +407,7 @@ static constexpr GpuNumber GPU_NUMBERS[] = {
     {"--gpu-buffer-reserve-percent", &GpuV2Config::buffer_reserve_percent},
     {"--gpu-buffer-growth", &GpuV2Config::buffer_growth},
     {"--gpu-kept-textures-mb", &GpuV2Config::kept_textures_mb},
+    {"--gpu-tessellation-cap", &GpuV2Config::tessellation_cap},
     {"--gpu-move-blocks", &GpuV2Config::move_blocks},
     {"--gpu-old-target-frames", &GpuV2Config::old_target_frames},
     {"--gpu-upload-queue", &GpuV2Config::upload_queue},

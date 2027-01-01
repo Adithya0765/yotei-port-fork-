@@ -41,7 +41,7 @@ protected:
 		std::filesystem::current_path(m_root);
 		for (const char* name: {"KYTY_ASYNC_COMPUTE", "KYTY_SHADER_THREADS", "KYTY_READ_AHEAD",
 		                        "KYTY_AUTO_PAUSE_WAIT_WORDS", "KYTY_AUTO_PAUSE_DRAW_WORDS",
-		                        "KYTY_AUTO_PAUSE_SUM_WORDS", "KYTY_AUTO_PAUSE_SKIP",
+		                        "KYTY_AUTO_PAUSE_SUM_WORDS", "KYTY_PAUSE_MAX_MS", "KYTY_AUTO_PAUSE_SKIP",
 		                        "KYTY_ASYNC_SKIP_NONPAUSING", "KYTY_PERF_LOG", "KYTY_LAZY_LRU",
 		                        "KYTY_BACKGROUND_SHADERS", "KYTY_PIPELINES_ON_DEMAND",
 		                        "KYTY_LAST_PARTICLE_COUNT",
@@ -126,11 +126,11 @@ TEST_F(ConfigFile, FullExample) {
     "gpuProfileGroups": true, "gpuDebugLabels": true, "cpuSampleStride": 0,
     "memoryPriority": false, "texturePriority": 25, "forceDescriptorPool": true, "imageHeapSlots": 2048,
     "vmemLateCloses": false, "vmemProtectMaxGapPages": 16, "vmemLoadInPlace": false, "vmemStoreInPlace": false, "vmemFastWrites": false, "vmemOpenUnlocked": false, "vmemOpenAfterWrites": 64, "storeRuns": 2, "storeSites": 1, "storeSiteLimit": 50, "readSites": 1, "bufferReservePercent": 10, "bufferGrowth": 1, "keptTexturesMb": 700, "moveBlocks": 2, "oldTargetFrames": 20, "uploadQueue": 1, "earlyResults": 1,
-    "drawBatch": 3, "drawWorthWaking": 6, "drawPriority": 0, "finishBuffers": 1, "runsPastWaits": 2, "processorListsFirst": 0, "drawPipe": true, "submitBetweenPasses": false, "faultWindowKb": 32
+    "drawBatch": 3, "drawWorthWaking": 6, "drawPriority": 0, "finishBuffers": 1, "runsPastWaits": 2, "processorListsFirst": 0, "tessellationCap": 12, "drawPipe": true, "submitBetweenPasses": false, "faultWindowKb": 32
   },
   "shaders": {
     "cache": true, "list": true, "otherLists": { "seconds": 90, "minKb": 4, "background": false }, "background": false, "onDemand": false, "threads": 8, "readAhead": true,
-    "pauseOnCompile": { "mode": "auto", "auto": { "waitWords": 90000, "drawWords": 90000, "sumWords": 270000, "leaveOutDraws": true, "skipNonPausing": true } }
+    "pauseOnCompile": { "mode": "auto", "maxHoldMs": 2000, "auto": { "waitWords": 90000, "drawWords": 90000, "sumWords": 270000, "leaveOutDraws": true, "skipNonPausing": true } }
   },
   "audio": { "output": "TV", "3d": false, "microphone": "" },
   "controller": { "lightColor": "", "vibration": 100, "speakerVolume": 50, "keyboardPlayer": 0, "keymap": { "Square": "Mouse:Left", "Pad:Square": "West", "MouseLook": "On" } },
@@ -210,6 +210,7 @@ TEST_F(ConfigFile, FullExample) {
 	EXPECT_TRUE(gpu.draw_pipe);
 	EXPECT_FALSE(gpu.submit_between_passes);
 	EXPECT_EQ(gpu.fault_window_kb, 32u);
+	EXPECT_EQ(gpu.tessellation_cap, 12u);
 	EXPECT_FALSE(config.background_shaders_enabled);
 	EXPECT_EQ(Variable("KYTY_BACKGROUND_SHADERS"), "0");
 	EXPECT_FALSE(config.pipelines_on_demand);
@@ -221,6 +222,7 @@ TEST_F(ConfigFile, FullExample) {
 	EXPECT_EQ(Variable("KYTY_AUTO_PAUSE_WAIT_WORDS"), "90000");
 	EXPECT_EQ(Variable("KYTY_AUTO_PAUSE_DRAW_WORDS"), "90000");
 	EXPECT_EQ(Variable("KYTY_AUTO_PAUSE_SUM_WORDS"), "270000");
+	EXPECT_EQ(Variable("KYTY_PAUSE_MAX_MS"), "2000");
 	EXPECT_EQ(Variable("KYTY_AUTO_PAUSE_SKIP"), "1");
 	EXPECT_EQ(Variable("KYTY_ASYNC_SKIP_NONPAUSING"), "1");
 	EXPECT_EQ(Variable("KYTY_ASYNC_EARLY_LABELS"), "0");

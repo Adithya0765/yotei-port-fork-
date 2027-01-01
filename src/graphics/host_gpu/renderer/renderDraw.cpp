@@ -2730,9 +2730,13 @@ bool RenderExecutor::DrawIndex(CommandBuffer& buffer, const DrawIndexArgs& args,
 		     static_cast<uint32_t>(args.base_vertex), args.first_instance);
 	}
 
-	uc_check(ucfg);
+	// These only report what the emulator cannot do, and they cost this thread on every draw of the
+	// frame: KYTY_STATE_CHECKS=1, a graphical dump, or a build for validation ask for them.
+	if (state_checks_enabled()) {
+		uc_check(ucfg);
 
-	hw_check(buffer);
+		hw_check(buffer);
+	}
 
 	std::optional<DrawRenderState> own_state;
 	auto& state = DrawState(noted, own_state, args.indirect);
@@ -2877,9 +2881,13 @@ bool RenderExecutor::DrawAuto(CommandBuffer& buffer, const DrawAutoArgs& args,
 		     args.vertex_count, args.instance_count, args.first_vertex, args.first_instance);
 	}
 
-	uc_check(ucfg);
+	// These only report what the emulator cannot do, and they cost this thread on every draw of the
+	// frame: KYTY_STATE_CHECKS=1, a graphical dump, or a build for validation ask for them.
+	if (state_checks_enabled()) {
+		uc_check(ucfg);
 
-	hw_check(buffer);
+		hw_check(buffer);
+	}
 
 	const DrawCallInfo draw {false, args.vertex_count, args.instance_count};
 

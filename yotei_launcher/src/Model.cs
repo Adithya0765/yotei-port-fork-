@@ -162,13 +162,16 @@ public sealed partial class Model : INotifyPropertyChanged
         {
             if (closed) return;
             var settings = S;
+            // The file as it was before this look: an automatic save while the folders are scanned must not turn our own
+            // settings into somebody's choice.
+            var saidFills = Emulator.Says("gpuBackend.imageFills");
             var info = await Task.Run(() => Emulator.Look(settings));
             if (closed || settings != S) return;
             (info.Screen, info.Hz) = (Info.Screen, Info.Hz);
             Info = info;
             if (!S.Suggested && Ready) { S.Suggested = true; Logic.Suggest(S, info); }
             // Without it other pictures shine through moving things on AMD's cards. A file that says anything about it is somebody's choice.
-            if (Ready && Logic.IsAmd(info) && !Emulator.Says("gpuBackend.imageFills")) S.GpuImageFills = true;
+            if (Ready && Logic.IsAmd(info) && !saidFills) S.GpuImageFills = true;
             Refresh();
         }
         finally { looking.Release(); }

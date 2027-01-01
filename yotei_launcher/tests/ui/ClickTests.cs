@@ -1,4 +1,5 @@
 // Real clicks and keys in a window that is never shown.
+using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -149,6 +150,11 @@ static class ClickTests
         Page(["amd", "fsr", "game"], (w, m) =>
         {
             void Look() { for (var look = m.Look(); !look.IsCompleted;) Tests.Settle(w, 20); }
+            // What a file from before the setting existed says: everything else, but nothing about the fills.
+            var old = m.Emulator.Fill(m.S, m.Info, false);
+            ((JsonObject)old["gpuBackend"]!).Remove("imageFills");
+            File.WriteAllText(Emulator.ConfigFile, Config.Text(old));
+            m.Emulator.LoadSettings(out _);
             m.S.Suggested = true;
             m.S.GpuImageFills = false;
             Look();

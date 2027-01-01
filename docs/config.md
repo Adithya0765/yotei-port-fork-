@@ -108,4 +108,11 @@ These are the launcher's settings, not the built-in defaults.
 | `environment` | Any other `KYTY_` variable: `{ "KYTY_GPU_PROFILE": "1" }`. |
 | `launcher` | Only for the launcher; the emulator skips it. |
 
+Not every `KYTY_` variable can come from here. Some are asked for while the emulator is starting up, which
+is before this file is read, so by then `environment` has nothing left to say: `KYTY_PERF_LOG`,
+`KYTY_ASYNC_COMPUTE`, `KYTY_GUEST_MARKERS`, `KYTY_MEMORY_MAP` and `KYTY_TRIM_TEXTURES` are of that kind.
+Put those in the real environment of the process - the environment the launcher was started with, which
+the emulator inherits, or a `set` before starting the emulator by hand. The variables that are asked for
+when they are first used, like `KYTY_DRAW_STATS` and `KYTY_STATE_CHECKS`, do work from `environment`.
+
 If DLSS, FSR 4 or frame generation is on but its DLL is missing, the emulator prints a warning and runs without it.

@@ -36,7 +36,9 @@ jobs:
             echo "::error::Tag v$VERSION already exists, raise the version in CMakeLists.txt"
             exit 1
           fi
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          # Not VERSION: MSBuild treats a VERSION environment variable as its Version property, which would
+          # change the test program's version (Tests.csproj leaves it at 1.0.0) and break its checks.
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -91,8 +93,8 @@ jobs:
       - name: Create the tag and release
         shell: bash
         run: |
-          gh release create "v$VERSION" "_Build/yotei-port-v$VERSION-windows-x64.zip" \
+          gh release create "v$RELEASE_VERSION" "_Build/yotei-port-v$RELEASE_VERSION-windows-x64.zip" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "v$VERSION" \
+            --title "v$RELEASE_VERSION" \
             --generate-notes

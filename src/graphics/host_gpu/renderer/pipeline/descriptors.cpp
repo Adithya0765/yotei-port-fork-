@@ -122,6 +122,39 @@ void UpdateMax(std::atomic<uint64_t>& target, uint64_t value) noexcept {
 
 } // namespace
 
+// The highest tessellation level the card may use. VGT_HOS_MAX_TESS_LEVEL reaches the recompiled
+// hull shader as a constant that clamps every factor it writes, which is what the console's
+// tessellator does with the register, so a small number here takes patches from every draw at once:
+// a patch the game asked for at level 64 comes out as one of this level. Nothing is compiled for
+// it, and no setting of the game is touched, but what is near loses its subdivision. 0 leaves the
+// game's own level standing.
+static float TessellationCap() {
+	static const float cap = [] {
+		const char* const value = std::getenv("KYTY_TESS_CAP");
+		const float env = value != nullptr && *value != '\0' ? std::strtof(value, nullptr) : 0.0f;
+		const auto from_config = static_cast<float>(Config::GetGpuBackendConfig().tessellation_cap);
+		// Given in a terminal is what a run is usually changed to, so it wins over the settings
+		// file.
+		const float chosen = env > 0.0f ? env : from_config;
+		if (chosen > 0.0f) {
+			Log::WriteToConsoleAndLog(
+			    fmt::format("Tessellation levels capped at {:.0f} by {}.\n", chosen,
+				            env > 0.0f ? "KYTY_TESS_CAP" : "gpuBackend.tessellationCap"));
+		}
+		return chosen;
+	}();
+	return cap;
+}
+
+// What goes to VGT_HOS_MAX_TESS_LEVEL of the host: the game's own, unless a cap was asked for. The
+// emitted shader takes max(factor, the minimum) and then min(that, this), so a cap below the game's
+// minimum still holds, and a factor that is zero, negative or NaN stays and culls the patch as before.
+static float CappedTessLevel(const HW::Context& registers) {
+	const float cap     = TessellationCap();
+	const float highest = registers.GetHosMaxTessLevel();
+	return cap > 0.0f && !(highest < cap) ? cap : highest;
+}
+
 bool DescriptorStatsEnabled() noexcept {
 	static const bool enabled = []() {
 		const char* env = std::getenv("KYTY_DESC_STATS");
@@ -1868,7 +1901,7 @@ void RenderExecutor::PrepareBindings(const ShaderStageRuntime& runtime,
 	    [[unlikely]] {
 		const auto& registers = m_context.GetCommandScheduler().Buffer().GetRegisters();
 		prepared.shader_data[dword]      = std::bit_cast<uint32_t>(registers.GetHosMinTessLevel());
-		prepared.shader_data[dword + 1u] = std::bit_cast<uint32_t>(registers.GetHosMaxTessLevel());
+		prepared.shader_data[dword + 1u] = std::bit_cast<uint32_t>(CappedTessLevel(registers));
 	} else if (dword != ShaderRecompiler::IR::PushData::NoStart) [[unlikely]] {
 		const auto& viewport =
 		    m_context.GetCommandScheduler().Buffer().GetRegisters().GetScreenViewport().viewports[0];

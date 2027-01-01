@@ -64,6 +64,12 @@ struct GpuV2Config {
 	bool     image_fills          = true; // Clears motion vectors to NaN by their DCC, as the console does.
 	// Storage images that shaders also sample keep one layout, so fewer barriers part the dispatches.
 	bool     general_layouts      = false;
+	// The highest tessellation level of the card, 0 leaves the game's VGT_HOS_MAX_TESS_LEVEL standing. The
+	// recompiled hull shader clamps every factor with it, so this is the tessellator's own limit: a patch
+	// the game asked for at level 64 comes out with the one asked for at this level. Fewer patches, same
+	// shapes, and no pipeline of its own, because it is a constant of the draw and not a choice of the
+	// compile.
+	uint32_t tessellation_cap     = 0;
 	// An upload of bytes stored since a later section of a submission began goes ahead of it if the guest got no
 	// signal since, as in the first section. Otherwise each begins another section, with a full barrier.
 	bool     signal_sections      = false;

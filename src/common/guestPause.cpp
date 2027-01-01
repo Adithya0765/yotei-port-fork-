@@ -39,6 +39,16 @@ struct State {
 	std::string             reason; // Of the current pause, if g_automatic.
 	uint32_t                noted  = 0;
 	bool                    closed = false;
+	// How long one hold may last, 0 for as long as the compiles take. A new area asks for a dozen
+	// pipelines of 200'000 words, and the drivers build them one after another: with no bound the
+	// hold is their sum, which was 77 s of one run. Past the bound the game runs again, and a
+	// pipeline that is still wanted waits for its own compile, as it does when no hold is asked for
+	// at all.
+	uint64_t max_hold_ns = 0;
+	// Until when the guest is left alone after such a cut, so that the compiles that are still
+	// going do not begin another hold at once and the game spends the time instead of the wait.
+	uint64_t free_until_ns = 0;
+	bool     cut           = false; // The hold now ending was cut, and not finished.
 
 	// For the counts.
 	struct Running {
@@ -110,9 +120,18 @@ void TimingThread() {
 	std::unique_lock lock(state.mutex);
 	while (!state.closed) {
 		const bool paused = IsPaused();
-		const auto due    = Automatic() ? state.automatic.NextChange(paused)
+		auto       due    = Automatic() ? state.automatic.NextChange(paused)
 		                                : state.stall.NextChange(paused);
 		const auto now    = Common::SteadyNs();
+		// A hold that has run past its bound ends, whatever is still being compiled. See
+		// State::max_hold_ns.
+		state.cut = paused && state.max_hold_ns != 0 &&
+		            now - g_paused_since.load(std::memory_order_relaxed) >= state.max_hold_ns;
+		if (state.cut) {
+			due = now;
+		} else if (!paused && due != UINT64_MAX && due < state.free_until_ns) {
+			due = state.free_until_ns; // The cut below gave the guest this much time to itself.
+		}
 		if (due == UINT64_MAX) {
 			state.changed.wait(lock);
 		} else if (now < due) {
@@ -132,6 +151,12 @@ void TimingThread() {
 			const auto noted    = std::exchange(state.noted, 0u);
 			const auto reason   = std::exchange(state.reason, {});
 			const auto wall     = std::time(nullptr);
+			const auto going    = state.running.size();
+			const bool was_cut  = state.cut;
+			if (was_cut) {
+				// Let the compiles finish while the game runs, rather than hold again at once.
+				state.free_until_ns = now + state.max_hold_ns;
+			}
 			state.counts.pauses++;
 			state.counts.paused_ns += held_ns;
 			lock.unlock();
@@ -141,6 +166,13 @@ void TimingThread() {
 			    static_cast<double>(held_ns) / 1e9, static_cast<double>(total_ns) / 1e9,
 			    *std::localtime(&wall), reason.empty() ? "" : "because of " + reason,
 			    reason.empty() ? "" : ", ", noted, notes));
+			if (was_cut) {
+				Log::WriteToConsoleAndLog(fmt::format(
+				    "Hold cut at {:.2f} s with {} compiles still going; the game runs for "
+				    "{:.1f} s before another hold\n",
+				    static_cast<double>(held_ns) / 1e9, going,
+				    static_cast<double>(state.max_hold_ns) / 1e9));
+			}
 			lock.lock();
 		}
 	}
@@ -171,8 +203,19 @@ void Initialize() {
 		               : std::string {}));
 	}
 	if (Automatic() || Config::PauseOnCompileEnabled()) {
+		// A number of milliseconds a single hold may last, of which 0 is no bound. The pause is
+		// there so that the game does not stutter over a pipeline it cannot have yet, which is
+		// worth doing for the dozen small ones of a frame; it was never meant to stand for the sum
+		// of a new area's large ones.
+		auto& state       = GetState();
+		state.max_hold_ns = EnvWords("KYTY_PAUSE_MAX_MS", 0) * 1'000'000ull;
 		g_enabled.store(true, std::memory_order_relaxed);
 		std::thread(TimingThread).detach();
+		if (state.max_hold_ns != 0) {
+			Log::WriteToConsoleAndLog(fmt::format(
+			    "A hold for compiles lasts at most {:.1f} s, then the game runs again\n",
+			    static_cast<double>(state.max_hold_ns) / 1e9));
+		}
 	}
 }
 

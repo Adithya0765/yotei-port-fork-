@@ -123,8 +123,10 @@ Most speed-ups are on by default. The launcher has the most useful switches unde
 | `KYTY_AUTO_PAUSE_WAIT_WORDS` | 20000 | From which size on a shader pauses the game. Higher means fewer pauses and more hitches; we use 90000. |
 | `KYTY_AUTO_PAUSE_DRAW_WORDS` | 60000 | The same for draws that can be left out until their shader is ready; we use 90000. |
 | `KYTY_AUTO_PAUSE_SUM_WORDS` | 30000 per build thread | The same for all shaders that are waited for at once; we use 270000. |
+| `KYTY_PAUSE_MAX_MS=2000` | off | How long one hold for compiles may last, in milliseconds. The compiles of a new area are built one after another, so a hold there is their sum: 77 s of one run. Past this the game runs again. |
 | `KYTY_PERF_LOG=0` | on | Turns off the statistics that are written to stderr every two seconds |
 | `KYTY_STATE_CHECKS=1` | off | Looks over the graphics state of every draw and writes what the emulator cannot do. It costs the thread that records the frame on every draw of it, so it is for looking for a fault, not for measuring a frame rate. On in a build made for validation, and in a run that dumps pictures |
+| `KYTY_TESS_CAP=16` | off | The highest tessellation level the card may use, of its own or the game's: fewer patches from every draw at once, with no setting of the game touched. |
 | `KYTY_MEMORY_MAP=60` | off | Every so many seconds, writes to stderr what the game's 12.4 GB of memory are used for: how much is in RAM, unused, in textures or buffers, or still as it was read from a file. Values that need 30 s without a change are 0 at first. |
 | `KYTY_TRIM_TEXTURES=0` | on | Keeps textures in RAM that the graphics card has too. Without it, they make room while less than 8 GB are available. |
 | `KYTY_FAST_WRITES=0` | on | Goes back to exceptions for the game's copies. Try it if objects flicker. |
@@ -156,6 +158,15 @@ card can be told from here.
   it, and both need room this card does not have.
 - What the card draws is the `Scale` of the launcher ("performance" is 1024x576, "fast" 768x432); what the
   screen shows is `Output`. A file of `game_patches`, such as `res1080-render-only.json`, holds both.
+  `v2.002-res1080-render768x432.json` locks the render size of version 02.002.000 to 768x432, which is what
+  DLSS calls performance at 1920x1080 output: a third less for the card to shade, and the picture is still
+  the one the upscaler was asked for. Of two files that change the same place, only the first applies.
+- Tessellation is where a 4 GB card and this game disagree: the console asks for levels up to 64, which is
+  22 million patches in a busy area of Ghost of Yōtei, and they are the largest of the shader compiles as
+  well. `gpuBackend.tessellationCap` (or `KYTY_TESS_CAP`) 16 stands between the card and that request: the
+  hull shader clamps its factors with the number, so near geometry is less subdivided and nothing else
+  about the picture or the settings changes. It costs no shader compile, because it is a constant of the
+  draw and not a choice of the pipeline.
 - `graphics.skipTextureLevels` 2 or 3 leaves the finest level of large compressed textures out, which is
   the largest single saving of the three and the one that costs sharpness. `graphics.keepTexturesMb`
   (or `KYTY_KEEP_TEXTURES_MB`) 128 instead of the default leaves less memory sitting in idle textures,
@@ -170,9 +181,12 @@ card can be told from here.
   what the game's memory is doing in RAM, which is how to see how much of it is texture copies.
 - A shader the driver has never built holds the game still while it is built. The size thresholds
   (`KYTY_AUTO_PAUSE_WAIT_WORDS` and its two friends) decide which shaders are worth holding for and which
-  draws are left out instead; there is no limit on *how long* one hold may last, so a new area can stand
-  still for as long as the driver takes. The first visit to an area is the slow one; the shader cache
-  under `_PipelineCache` makes the second quick.
+  draws are left out instead. How long *one* hold may last was not one of the questions it asked: the
+  drivers build a new area's dozen large pipelines one after another, and a run stood still for 77 s at a
+  time, 93 s of its 550. `KYTY_PAUSE_MAX_MS` (or `shaders.pauseOnCompile.maxHoldMs`) 2000 answers it — past
+  the bound the game runs again, the compiles finish behind it, and the game waits only for the pipeline it
+  actually needs, which is what it does when no hold is asked for at all. The first visit to an area is the
+  slow one either way; the shader cache under `_PipelineCache` makes the second quick.
 - To tell a frame that is busy from a frame that is waiting, put `"gpuProfileGroups": true` under
   `gpuBackend` in `config.json`, or give `--gpu-profile-groups` on the command line. The launcher writes
   `KYTY_GPU_PROFILE=0` into the game's environment, so from the launcher the settings file is the only

@@ -47,9 +47,16 @@ jobs:
       - name: Test the launcher
         shell: bash
         run: |
-          dotnet build yotei_launcher/tests/ui/Tests.csproj -c Release -v q --nologo -nodeReuse:false || exit 1
+          root="$(pwd -W 2>/dev/null || pwd)"
+          bash yotei_launcher/tests/build.sh yotei_launcher/tests/ui/Tests.csproj "$root/_Build/launcher" || exit 1
+          # Tests.exe runs as itself, never through `dotnet run`: several checks copy their own program into the
+          # folder as a stand-in emulator and read its version back, and a relaunch of it starts a new part.
+          # Through dotnet that program is the dotnet host, which knows nothing about either.
+          t="$root/_Build/launcher/build/bin/Tests/release_win-x64/Tests.exe"
+          [ -f "$t" ] || { echo "no Tests.exe under $root/_Build/launcher"; exit 1; }
+          export YOTEI_PATCHES="$root/game_patches"
           for part in logic clicks controls updates; do
-            dotnet run -c Release --no-build --project yotei_launcher/tests/ui -- "$part" || exit 1
+            "$t" "$part" || exit 1
           done
 
       - name: Install glslang

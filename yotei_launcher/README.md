@@ -67,13 +67,22 @@ reverses in place and returns nothing, where the build has always wanted `Enumer
 With the emulator's CMake: the target `yotei_launcher` puts the launcher next to `kyty_emulator.exe`, `run_yotei_launcher` builds both and starts it. By hand:
 
     dotnet publish src/YoteiLauncher.csproj -c Release      native program
-    dotnet run --project tests/ui -- logic                  rules, settings, controller reports
-    dotnet run --project tests/ui -- controls               binding, preview and shortcut checks
-    dotnet run --project tests/ui -- motion <folder>        capture the highlight with motion on and off
-    dotnet run --project tests/ui -- clicks                 clicks and keys through all pages, no window
-    dotnet run --project tests/ui -- updates                new versions and downloads
-    dotnet run --project tests/ui -- shots <folder> play picture controls+pad play@1040x680
+    bash tests/build.sh tests/ui/Tests.csproj <out>         the checks
+    Tests.exe logic                                         rules, settings, controller reports
+    Tests.exe controls                                      binding, preview and shortcut checks
+    Tests.exe motion <folder>                               capture the highlight with motion on and off
+    Tests.exe clicks                                        clicks and keys through all pages, no window
+    Tests.exe updates                                       new versions and downloads
+    Tests.exe shots <folder> play picture controls+pad play@1040x680
 
-`logic`, `clicks`, `controls` and `updates` are what the release workflow runs before it builds the emulator, so a break in this C# is said there rather than in the packaging. The launcher takes its version from the top `CMakeLists.txt`. `tests/build.sh` and `tests/publish.sh` build with the output outside this folder. `tests/real/run.py` starts the finished program with two stand-in emulators, with and without a version, and measures memory. `YOTEI_LAUNCHER_DATA` sets another folder than the program's own, for tests.
+`tests/build.sh` puts the program at `<out>/build/bin/Tests/release_win-x64/Tests.exe`, shortened to `Tests.exe`
+above. All but `controls` put a copy of themselves where the emulator should be, and `updates` starts a second copy
+with arguments, so they have to run as that program and not through `dotnet run`: that process is the dotnet host,
+which claims the runtime's version instead of this program's 1.0.0 and relaunches the command line. `Self` in
+`tests/ui/Program.cs` says so when it is wrong. `tests/all.sh` does the whole set at once.
+
+`logic`, `clicks`, `controls` and `updates` are what the release workflow runs before it builds the emulator, so a
+break in this C# is said there rather than in the packaging. It sets `YOTEI_PATCHES` to the `game_patches` of the
+repository, whose files `logic` compares the patch it writes against. The launcher takes its version from the top `CMakeLists.txt`. `tests/build.sh` and `tests/publish.sh` build with the output outside this folder. `tests/real/run.py` starts the finished program with two stand-in emulators, with and without a version, and measures memory. `YOTEI_LAUNCHER_DATA` sets another folder than the program's own, for tests.
 
 The size and detail patch values come from github.com/Erlou93/KytyPS5-Yotei (GPL-2.0, author Erlou). Fonts: Dela Gothic One and Zen Kaku Gothic New (SIL Open Font License), reduced to Latin letters.

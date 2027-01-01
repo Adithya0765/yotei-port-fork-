@@ -1,0 +1,29 @@
+{
+  "name": "Ghost of Yotei",
+  "id": "PPSA26344",
+  "version": "02.002.000",
+  "process": "eboot.bin",
+  "credits": "Resolution lock from github.com/Erlou93/KytyPS5-Yotei (GPL-2.0, author Erlou), commit f2e5a0034c4c11c52f6ec583e5775a19eaddbea9, src/launcher/mods/PPSA26344.json, mod render1080; the size in the table is ours",
+  "mods": [
+    {
+      "name": "Locked render size 768x432",
+      "memory": [
+        {
+          "offset": "1AF8208",
+          "off": "8007000038040000",
+          "on": "00030000B0010000"
+        }
+      ]
+    },
+    {
+      "name": "Lock render size at 768x432",
+      "memory": [
+        {
+          "offset": "DE01EC",
+          "off": "8B8B10EE3200",
+          "on": "B90F00000090"
+        }
+      ]
+    }
+  ]
+}

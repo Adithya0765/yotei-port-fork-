@@ -48,12 +48,12 @@ jobs:
         shell: bash
         run: |
           root="$(pwd -W 2>/dev/null || pwd)"
-          bash yotei_launcher/tests/build.sh yotei_launcher/tests/ui/Tests.csproj "$root/_Build/launcher" || exit 1
+          bash yotei_launcher/tests/build.sh yotei_launcher/tests/ui/Tests.csproj "$root/_Build/launcher/build" || exit 1
           # Tests.exe runs as itself, never through `dotnet run`: several checks copy their own program into the
           # folder as a stand-in emulator and read its version back, and a relaunch of it starts a new part.
           # Through dotnet that program is the dotnet host, which knows nothing about either.
           t="$root/_Build/launcher/build/bin/Tests/release_win-x64/Tests.exe"
-          [ -f "$t" ] || { echo "no Tests.exe under $root/_Build/launcher"; exit 1; }
+          [ -f "$t" ] || { echo "no Tests.exe under $root/_Build/launcher/build"; exit 1; }
           export YOTEI_PATCHES="$root/game_patches"
           for part in logic clicks controls updates; do
             "$t" "$part" || exit 1

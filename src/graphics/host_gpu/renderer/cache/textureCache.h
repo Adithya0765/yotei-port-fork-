@@ -678,6 +678,14 @@ private:
 	uint64_t m_full_gc_memory          = 4ull * 1024 * 1024 * 1024; // The whole budget.
 	uint64_t m_gc_tick                 = 0;
 	bool     m_card_full               = false;
+	// Frames of each kind between two reports, see Evict and DumpDiagStats: under the amount that
+	// wakes the collector, in its pressure band, past the critical amount, and with the card itself
+	// full.
+	uint64_t m_band_frames[4] = {};
+	// On a card with little memory, the images leave ever sooner from the pressure amount on
+	// instead of only from the critical one, which sits about 512 MB from the wall there.
+	// KYTY_GC_RAMP says otherwise.
+	bool m_ramp_early = false;
 	// Frames in about 3 s, from 20 to 80, counted anew every 3 s.
 	uint64_t                              m_frames_of_3s = 80;
 	uint64_t                              m_3s_tick      = 0;

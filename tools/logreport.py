@@ -64,7 +64,7 @@ def read(path):
     """Every page of the log, in order, with the numbers of the line above it."""
     pages = []
     page = {}
-    totals = {"paused": [], "stalls": [], "long": [], "compile": [], "load": []}
+    totals = {"paused": [], "stalls": [], "long": [], "compile": [], "load": [], "memory": []}
     last = {}
     with open(path, "r", encoding="utf-8", errors="replace") as handle:
         for line in handle:
@@ -93,6 +93,8 @@ def read(path):
                 if line.startswith(key.strip()) or key in line[:40]:
                     last[key.rstrip(":")] = line.strip()
                     break
+            if "MEMORY_POLICY:" in line:
+                totals["memory"].append(line.strip())
             if "GPU_BUSY" in line or "GPU_SPLIT" in line or line.strip().startswith("between:"):
                 totals.setdefault("profile", []).append(line.strip())
     return pages, totals, last
@@ -175,6 +177,8 @@ def main():
     for line in totals["long"][:12]:
         print("   ", clip(line))
 
+    memory(totals.get("memory", []))
+
     profile = totals.get("profile", [])
     if profile:
         print(f"\n=== the card's time, {len(profile)} lines ===")
@@ -184,6 +188,42 @@ def main():
         print("\nNo GPU_BUSY or GPU_SPLIT line: the run did not time the card's passes. Set "
               "gpuBackend.gpuProfileGroups to true in config.json (the launcher forces "
               "KYTY_GPU_PROFILE=0, so the settings file is the way), and run the same place again.")
+
+
+# What one MEMORY_POLICY line says about a run: the bands are shares of the frames between two
+# reports, and the levels are what the collector already traded away to keep the card from filling.
+BANDS = (("idle", "frames the collector left alone"),
+         ("pressure", "frames in its pressure band"),
+         ("critical", "frames past the critical amount"),
+         ("card full", "frames with nothing left to promise"))
+
+
+def memory(lines):
+    """Whether a small card is thrashing for room, or only short of it."""
+    if not lines:
+        return
+    print("\n=== the card's room ===")
+    budget = grab(r"MEMORY_POLICY: budget=([\d.]+) MB", lines[0])
+    ramp = "pressure" if "ramp from the pressure amount" in lines[0] else "critical"
+    print(f"  {len(lines)} reports, a budget of {budget:.0f} MB, the slope starts at the {ramp} amount")
+    for name, label in BANDS:
+        parts = [grab(rf"{name} ([\d.]+)%", line) for line in lines]
+        values = [p for p in parts if p is not None]
+        if values:
+            print(f"  {label}: median {median(values):.0f}%, worst {max(values):.0f}%")
+    images = [grab(r"levels left out: (\d+) images", line) for line in lines]
+    bytes_ = [grab(r"levels left out: \d+ images ([\d.]+) MB", line) for line in lines]
+    images = [v for v in images if v is not None]
+    bytes_ = [v for v in bytes_ if v is not None]
+    if images and bytes_:
+        print(f"  levels left out: {median(images):.0f} images, {median(bytes_):.0f} MB of them, "
+              f"at most {max(bytes_):.0f} MB")
+    full = [grab(r"card full ([\d.]+)%", line) for line in lines]
+    full = [v for v in full if v is not None]
+    if full and median(full) > 30:
+        print("  More than half of the frames had nothing left to promise. The card is not slow, it is "
+              "full: ask it for fewer bytes (a smaller render size, fewer texture levels) before "
+              "looking at the frame again, and read the recreated images in the frees line below it.")
 
 
 def num(page, name, whole=False):

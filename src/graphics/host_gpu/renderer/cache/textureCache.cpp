@@ -229,6 +229,14 @@ void TextureCache::ConfigureGarbageCollectionBudget(uint64_t available_budget) {
 	    std::max(static_cast<uint64_t>(budget), m_critical_gc_memory + static_cast<uint64_t>(GiB / 2));
 	// Keep reusable images resident until memory is actually under pressure.
 	m_trigger_gc_memory = m_pressure_gc_memory;
+	// A small card has no distance left between the critical amount and the wall: the floors above
+	// put the critical amount at 3 GB and the whole budget at 3.5, so of a 4 GB card the last half
+	// GB decides everything at once, where an 8 GB card has 1.4 GB to slow down across. There the
+	// same slope starts at the pressure amount, where there is still room to choose.
+	m_ramp_early = budget < 6 * GiB;
+	if (const auto* ramp = std::getenv("KYTY_GC_RAMP"); ramp != nullptr && ramp[0] != '\0') {
+		m_ramp_early = ramp[0] != '0'; // KYTY_GC_RAMP=0 keeps the old cliff on a small card.
+	}
 	if (const auto* legacy = std::getenv("KYTY_TEXTURE_CACHE_EARLY_GC");
 	    legacy != nullptr && std::strcmp(legacy, "1") == 0) {
 		m_trigger_gc_memory =
@@ -4190,6 +4198,9 @@ void TextureCache::DumpDiagStats(FILE* out, double seconds) {
 	uint64_t reg_imgs     = 0;
 	uint64_t reg_bytes    = 0;
 	uint64_t host_bytes   = 0;
+	// What leaving levels out has bought: images whose finest levels have no memory of their own,
+	// the bytes of those levels, and how many levels it was altogether.
+	uint64_t                      left_imgs = 0, left_bytes = 0, left_levels = 0;
 	std::pair<uint64_t, uint64_t> placement[2][2] {}; // [texture, other][device, system].
 	std::vector<const Image*>     gpu_images;
 	m_slot_images.ForEach([&](ImageId, const Image& img) {
@@ -4208,6 +4219,11 @@ void TextureCache::DumpDiagStats(FILE* out, double seconds) {
 		if (img.registered) {
 			reg_imgs++;
 			reg_bytes += sz;
+		}
+		if (const auto left = img.LeftOut(); !left.Empty()) {
+			left_imgs++;
+			left_bytes += left.size;
+			left_levels += img.backing.first_level;
 		}
 		if (img.heap_refs.load(std::memory_order_relaxed) != 0u) {
 			pinned_imgs++;
@@ -4228,6 +4244,30 @@ void TextureCache::DumpDiagStats(FILE* out, double seconds) {
 	    static_cast<unsigned long long>(gpumod_imgs), gpumod_bytes / (1024.0 * 1024.0),
 	    m_total_used_memory / (1024.0 * 1024.0), m_trigger_gc_memory / (1024.0 * 1024.0),
 	    m_critical_gc_memory / (1024.0 * 1024.0), static_cast<unsigned long long>(m_gc_tick));
+
+	// Whether this card is thrashing or only short of room. The bands are the frames between two
+	// reports, and the amounts are the ones the collector works with: the whole budget is the
+	// driver's, less what the card must keep for itself. The bytes of the line above count what the
+	// game asked for, so the difference between them and what sits on the card is what leaving
+	// levels out has saved. Images that came back after they left are in the frees line further
+	// down.
+	const uint64_t banded =
+	    m_band_frames[0] + m_band_frames[1] + m_band_frames[2] + m_band_frames[3];
+	std::fprintf(
+	    out,
+	    "  MEMORY_POLICY: budget=%.0f MB | frames idle %.0f%% pressure %.0f%% critical %.0f%% card "
+	    "full %.0f%% | levels left out: %llu images %.0f MB, %.1f levels each | ramp from %s\n",
+	    m_graphics.GetTotalMemoryBudget() / (1024.0 * 1024.0),
+	    banded != 0 ? 100.0 * m_band_frames[0] / banded : 0.0,
+	    banded != 0 ? 100.0 * m_band_frames[1] / banded : 0.0,
+	    banded != 0 ? 100.0 * m_band_frames[2] / banded : 0.0,
+	    banded != 0 ? 100.0 * m_band_frames[3] / banded : 0.0,
+	    static_cast<unsigned long long>(left_imgs), left_bytes / (1024.0 * 1024.0),
+	    left_imgs != 0 ? static_cast<double>(left_levels) / static_cast<double>(left_imgs) : 0.0,
+	    m_ramp_early ? "the pressure amount" : "the critical amount");
+	for (auto& band: m_band_frames) {
+		band = 0;
+	}
 
 	// Why the collector keeps images no frame used for its 80-tick age.
 	struct Kept {
@@ -4453,6 +4493,12 @@ void TextureCache::Evict() {
 		m_total_used_memory = m_graphics.GetCacheMemoryUsage();
 		m_card_full         = m_graphics.IsCardFull();
 		Common::LongFrames::NoteCard(m_card_full);
+		// Which of the bands this frame was in, for the report. The card being full is the worst of
+		// them, whatever the amounts say: the driver has nothing left to promise.
+		m_band_frames[m_card_full                                   ? 3u
+		              : m_total_used_memory >= m_critical_gc_memory ? 2u
+		              : m_total_used_memory >= m_pressure_gc_memory ? 1u
+		                                                            : 0u]++;
 	}
 	if (const auto now = std::chrono::steady_clock::now(); now - m_3s_start >= std::chrono::seconds(3)) {
 		m_frames_of_3s = std::clamp<uint64_t>(tick - m_3s_tick, 20, 80);
@@ -4464,13 +4510,15 @@ void TextureCache::Evict() {
 		return;
 	}
 	bool pressured = m_total_used_memory >= m_pressure_gc_memory || m_card_full;
-	// From the critical amount to the whole budget, images leave ever sooner and in greater numbers. A
-	// step to 20 frames at the critical amount freed 40 images a frame, of which the game made 2 of 3 again
-	// about 40 frames later, so the usage stayed where it was.
-	const uint64_t room = m_full_gc_memory - m_critical_gc_memory;
-	const uint64_t over = m_total_used_memory > m_critical_gc_memory
-	                          ? std::min(m_total_used_memory - m_critical_gc_memory, room)
-	                          : 0;
+	// From the critical amount to the whole budget, images leave ever sooner and in greater
+	// numbers. A step to 20 frames at the critical amount freed 40 images a frame, of which the
+	// game made 2 of 3 again about 40 frames later, so the usage stayed where it was. On a small
+	// card that slope is too short to walk down, and starts at the pressure amount instead: see
+	// ConfigureGarbageCollectionBudget.
+	const uint64_t start = m_ramp_early ? m_pressure_gc_memory : m_critical_gc_memory;
+	const uint64_t room  = m_full_gc_memory - start;
+	const uint64_t over =
+	    m_total_used_memory > start ? std::min(m_total_used_memory - start, room) : 0;
 	const uint64_t age  = std::min<uint64_t>(pressured ? 80 - 60 * over / room : 16, tick);
 	size_t         deletions = pressured ? 20 + 40 * over / room : 10;
 	uint64_t       downloaded = 0, freed = 0;
